@@ -1,0 +1,14 @@
+diff --git a/src/models/mistral3.cpp b/src/models/mistral3.cpp
+index 83ac7581f..d6a7fcc3f 100644
+--- a/src/models/mistral3.cpp
++++ b/src/models/mistral3.cpp
+@@ -165,6 +165,9 @@ llama_model_mistral3::graph::graph(const llm_graph_params & params) : llm_graph_
+     for (int il = 0; il < n_layer; ++il) {
+         ggml_tensor * inpSA = inpL;
+ 
++        // read by the EAGLE3 and DFlash drafts
++        res->t_layer_inp[il] = inpL;
++
+         // norm
+         cur = build_norm(inpL,
+                 model.layers[il].attn_norm, NULL,

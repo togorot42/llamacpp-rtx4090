@@ -1,0 +1,17 @@
+{
+  "model": "Qwen3.8 27B Q4_K_M, 3 questions, 1,000 tokens per answer, temperature 0.6",
+  "columns": ["patches", "draft", "Q3_K copy of the output", "tok/s", "ms per pass", "tokens kept per pass"],
+  "measurements": [
+    ["01-02", "z-lab, chain of 7", false, 165.2, 28.38, 4.69],
+    ["01-03", "Kapitsa, tree of 23", false, 204.3, 33.22, 6.79],
+    ["01-04", "Kapitsa, tree of 23", false, 235.6, 29.95, 7.06],
+    ["01-05", "Kapitsa, tree of 23", false, 243.6, 28.97, 7.06],
+    ["01-05", "Kapitsa, tree of 23", true, 258.5, 27.37, 7.08],
+    ["01-05", "z-lab, chain of 7", true, 182.1, 25.99, 4.73],
+    ["01-05", "Kapitsa, chain of 15", true, 204.6, 26.27, 5.38],
+    ["01-05", "Kapitsa, tree of 15", true, 254.7, 26.43, 6.73],
+    ["01-05", "Kapitsa, tree of 31", true, 213.6, 33.42, 7.14],
+    ["01-05", "Kapitsa, tree of 39", true, 193.7, 35.12, 6.80],
+    ["01-05", "Kapitsa, tree of 47", true, 205.3, 36.34, 7.46]
+  ]
+}

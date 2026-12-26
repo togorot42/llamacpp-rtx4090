@@ -1,0 +1,113 @@
+{
+  "note": "Best published setting for the same card and the same machine, unmodified llama.cpp b13665. Qwen3.6 35B-A3B: no draft, b13713. Qwen3.8 27B UD-Q4_K_M: never measured with the original llama.cpp.",
+  "models": {
+    "Qwen3.8 27B": {
+      "tg": 102.3,
+      "prompt": 3211,
+      "draft": "MTP, 3",
+      "draft_after": "DFlash2, tree of 23",
+      "configuration": "qwen3.8-27b-cuda-mtp",
+      "source": "https://github.com/togorot42/bench-llm-local/blob/main/protocol/results/geforce-rtx-4090/extended/server-others/spec-20261225-2031.jsonl"
+    },
+    "Qwen3.8 27B Heretic": {
+      "tg": 52.7,
+      "prompt": 3262,
+      "draft": "none",
+      "draft_after": "DFlash2, tree of 23",
+      "configuration": "qwen3.8-heretic-cuda-std",
+      "source": "https://github.com/togorot42/bench-llm-local/blob/main/protocol/results/geforce-rtx-4090/extended/server-others/spec-20261225-2031.jsonl"
+    },
+    "Qwen3.8 27B Turbo": {
+      "tg": 92.8,
+      "prompt": 3141,
+      "draft": "MTP, 3",
+      "draft_after": "DFlash2, tree of 23",
+      "configuration": "qwen38-turbo-cuda-mtp",
+      "source": "https://github.com/togorot42/bench-llm-local/blob/main/protocol/results/geforce-rtx-4090/extended/server-others/spec-20261225-2031.jsonl"
+    },
+    "Qwen3.6 27B": {
+      "tg": 113.7,
+      "prompt": 3162,
+      "draft": "MTP, 3",
+      "draft_after": "DSpark, 7",
+      "configuration": "qwen3.6-27b-cuda-mtp",
+      "source": "https://github.com/togorot42/bench-llm-local/blob/main/protocol/results/geforce-rtx-4090/extended/server-mtp/spec-20261225-2125.jsonl"
+    },
+    "Gemma 4 26B": {
+      "tg": 167.1,
+      "prompt": 10672,
+      "draft": "none",
+      "draft_after": "DFlash2, 7",
+      "configuration": "gemma4-26b-cuda-std",
+      "source": "https://github.com/togorot42/bench-llm-local/blob/main/protocol/results/geforce-rtx-4090/extended/server-others/spec-20261225-2031.jsonl"
+    },
+    "gpt-oss 20B": {
+      "tg": 257.7,
+      "prompt": 13644,
+      "draft": "none",
+      "draft_after": "DFlash, 3",
+      "configuration": "gpt-oss-20b-cuda-std",
+      "source": "https://github.com/togorot42/bench-llm-local/blob/main/protocol/results/geforce-rtx-4090/extended/server-others/spec-20261225-2031.jsonl"
+    },
+    "Qwen3.5 9B": {
+      "tg": 152.4,
+      "prompt": 11368,
+      "draft": "none",
+      "draft_after": "DFlash2, 7",
+      "configuration": "qwen3.5-9b-cuda-std",
+      "source": "https://github.com/togorot42/bench-llm-local/blob/main/protocol/results/geforce-rtx-4090/extended/server-others/spec-20261225-2031.jsonl"
+    },
+    "Devstral Small 2 24B": {
+      "tg": 59.2,
+      "prompt": 3821,
+      "draft": "none",
+      "draft_after": "EAGLE3, 3",
+      "configuration": "devstral-24b-cuda-std",
+      "source": "https://github.com/togorot42/bench-llm-local/blob/main/protocol/results/geforce-rtx-4090/extended/server-others/spec-20261225-2031.jsonl"
+    },
+    "Qwen4 35B-A3B Uncensored": {
+      "tg": 184.2,
+      "prompt": 5668,
+      "draft": "MTP, 3",
+      "draft_after": "MTP, 3",
+      "configuration": "qwen4-uncensored-cuda-moecache-mtp",
+      "source": "https://github.com/togorot42/bench-llm-local/blob/main/protocol/results/geforce-rtx-4090/extended/server-qwen4/spec-20261225-2149.jsonl"
+    },
+    "Qwen4 35B-A3B": {
+      "tg": 172.0,
+      "prompt": 4348,
+      "draft": "MTP, 3",
+      "draft_after": "MTP, 3",
+      "configuration": "qwen4-cuda-moecache-mtp",
+      "source": "https://github.com/togorot42/bench-llm-local/blob/main/protocol/results/geforce-rtx-4090/extended/server-qwen4/spec-20261225-2149.jsonl"
+    },
+    "Mistral 5 Nano IQ3_XXS": {
+      "tg": 88.7,
+      "prompt": 2535,
+      "draft": "none",
+      "draft_after": "MTP, 2",
+      "configuration": "nano-iq3-cuda-moecache-active",
+      "source": "https://github.com/togorot42/bench-llm-local/blob/main/protocol/results/geforce-rtx-4090/extended/server-spin/spec-20261225-2116.jsonl"
+    },
+    "Mistral 5 Nano Q4_K_XL": {
+      "tg": 81.8,
+      "prompt": 2199,
+      "draft": "none",
+      "draft_after": "MTP, 2",
+      "configuration": "nano-q4-cuda-moecache",
+      "source": "https://github.com/togorot42/bench-llm-local/blob/main/protocol/results/geforce-rtx-4090/extended/server-moe/spec-20261225-2053.jsonl"
+    },
+    "Qwen3.6 35B-A3B": {
+      "tg": 213.33,
+      "prompt": 10820,
+      "draft": "none",
+      "draft_after": "DFlash2, 7",
+      "source": "before-qwen3.6-35b-2026-12-25.jsonl"
+    },
+    "Qwen3.8 27B UD-Q4_K_M": {
+      "tg": null,
+      "draft": "–",
+      "draft_after": "DFlash2, tree of 23"
+    }
+  }
+}

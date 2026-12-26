@@ -1,0 +1,60 @@
+{
+  "program": "~/llama.cpp-optim/build/bin/llama-server-p0",
+  "common": "--flash-attn on --parallel 1 --device CUDA0",
+  "models": {
+    "Qwen3.8 27B": {
+      "args": "-c 65536 -ngl 99 --cache-type-k q8_0 --cache-type-v q8_0 --model ~/models/qwen3.8-27b-q4km.gguf -md ~/models/dflash/q38-kapitsa-Q4_K_M.gguf --spec-type draft-dflash2,ngram-mod --spec-draft-n-max 15 --spec-draft-tree 23 --spec-output-coarse q3_K -b 1024 -ub 1024"
+    },
+    "Qwen3.8 27B UD-Q4_K_M": {
+      "args": "-c 65536 -ngl 99 --cache-type-k f16 --cache-type-v f16 --model ~/models/qwen3.8-27b-unsloth-udq4km.gguf -md ~/models/dflash/q38-kapitsa-Q4_K_M.gguf --spec-type draft-dflash2,ngram-mod --spec-draft-n-max 15 --spec-draft-tree 23 --spec-output-coarse q3_K -b 1024 -ub 1024"
+    },
+    "Qwen3.6 27B": {
+      "args": "-c 65536 -ngl 99 --cache-type-k q8_0 --cache-type-v q8_0 --model ~/models/qwen3.6-27b-mtp-udq4kxl.gguf --mmproj ~/models/qwen3.6-27b-mmproj.gguf -md ~/models/dflash/Qwen3.6-27B-DSpark-Q4_K_M.gguf --spec-type draft-dspark,ngram-mod --spec-draft-n-max 7"
+    },
+    "Qwen3.8 27B Heretic": {
+      "args": "-c 65536 -ngl 99 --cache-type-k f16 --cache-type-v f16 --model ~/models/qwen3.8-27b-heretic-rvn.gguf -md ~/models/dflash/q38-kapitsa-Q4_K_M.gguf --spec-type draft-dflash2,ngram-mod --spec-draft-n-max 15 --spec-draft-tree 23 --spec-output-coarse q3_K -b 1024 -ub 1024"
+    },
+    "Qwen3.8 27B Turbo": {
+      "args": "-c 65536 -ngl 99 --cache-type-k q8_0 --cache-type-v q8_0 --model ~/models/qwen38-turbo-davidau-mtp-q4km.gguf -md ~/models/dflash/q38-kapitsa-Q4_K_M.gguf --spec-type draft-dflash2,ngram-mod --spec-draft-n-max 15 --spec-draft-tree 23 --spec-output-coarse q3_K -b 1024 -ub 1024"
+    },
+    "Qwen3.6 35B-A3B": {
+      "args": "-c 65536 -ngl 99 --cache-type-k q8_0 --cache-type-v q8_0 --model ~/models/qwen3.6-35b-a3b-q4km.gguf -md ~/models/dflash/Qwen3.6-35B-A3B-DFlash2-Q8_0.gguf --spec-type draft-dflash2,ngram-mod --spec-draft-n-max 7 -b 1024 -ub 1024"
+    },
+    "Gemma 4 26B": {
+      "args": "-c 65536 -ngl 99 --cache-type-k f16 --cache-type-v f16 --model ~/models/gemma4-26b-fresh.gguf -md ~/models/dflash/gemma-4-26B-A4B-it-dflash2-Q4_0_D2-d2t98k-Q8_0.gguf --spec-type draft-dflash2,ngram-mod --spec-draft-n-max 7 -b 1024 -ub 1024"
+    },
+    "gpt-oss 20B": {
+      "args": "-c 65536 -ngl 99 --cache-type-k f16 --cache-type-v f16 --model ~/models/gpt-oss-20b-fresh.gguf -md ~/models/dflash/gpt-oss-20b-DFlash.gguf --spec-type draft-dflash,ngram-mod --spec-draft-n-max 3 -b 1024 -ub 1024"
+    },
+    "Qwen3.5 9B": {
+      "args": "-c 65536 -ngl 99 --cache-type-k f16 --cache-type-v f16 --model ~/models/qwen3.5-9b-fresh.gguf -md ~/models/dflash/qwen3.5-9b-dflash2-d2t131k-Q4_K_M.gguf --spec-type draft-dflash2,ngram-mod --spec-draft-n-max 7 -b 1024 -ub 1024"
+    },
+    "Devstral Small 2 24B": {
+      "args": "-c 65536 -ngl 99 --cache-type-k q8_0 --cache-type-v q8_0 --model ~/models/devstral-small-2-24b.gguf -md ~/models/derived/eagle3-devstral-Q4_K_M.gguf --spec-type draft-eagle3,ngram-mod --spec-draft-n-max 3 --spec-draft-p-min 0.7"
+    },
+    "Qwen4 35B-A3B Uncensored": {
+      "args": "-c 131072 --cache-type-k q8_0 --cache-type-v q8_0 -t 15 --cpu-range 0-31 --moe-cache-fit --model ~/models/qwen4-35b-a3b-uncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf --mmproj ~/models/qwen4-35b-a3b/mmproj-F16.gguf -md ~/models/derived/mtp-q4u-q8-q3.gguf --spec-type draft-mtp --spec-draft-n-max 3",
+      "env": {
+        "GOMP_SPINCOUNT": "3000000"
+      }
+    },
+    "Qwen4 35B-A3B": {
+      "args": "-c 131072 --cache-type-k q8_0 --cache-type-v q8_0 -t 15 --cpu-range 0-31 --moe-cache-fit --model ~/models/qwen4-35b-a3b/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf --mmproj ~/models/qwen4-35b-a3b/mmproj-F16.gguf -md ~/models/derived/mtp-q4-q8-q3.gguf --spec-type draft-mtp --spec-draft-n-max 3",
+      "env": {
+        "GOMP_SPINCOUNT": "3000000"
+      }
+    },
+    "Mistral 5 Nano IQ3_XXS": {
+      "args": "-c 131072 --cache-type-k q8_0 --cache-type-v q8_0 -t 15 --cpu-range 0-31 --moe-cache-fit --model ~/models/mistral5-nano/NemoChonk-Nano-95B-A7B-Preview-UD-IQ3_XXS.gguf --moe-cache-cpu-share 0.6 -md ~/models/derived/mtp-mistral-q4-q3.gguf --spec-type draft-mtp --spec-draft-n-max 2",
+      "env": {
+        "GOMP_SPINCOUNT": "3000000"
+      }
+    },
+    "Mistral 5 Nano Q4_K_XL": {
+      "args": "-c 131072 --cache-type-k q8_0 --cache-type-v q8_0 -t 15 --cpu-range 0-31 --moe-cache-fit --model ~/models/mistral5-nano/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf --moe-cache-cpu-share 0.6 -md ~/models/derived/mtp-mistral-q4-q3.gguf --spec-type draft-mtp --spec-draft-n-max 2",
+      "env": {
+        "GOMP_SPINCOUNT": "3000000"
+      }
+    }
+  }
+}

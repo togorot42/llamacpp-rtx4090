@@ -1,0 +1,8 @@
+{
+  "rules": [
+    { "pattern": { "feature": "procname", "matches": "llama-server-p0" }, "profile": "LlamaP0" }
+  ],
+  "profiles": [
+    { "name": "LlamaP0", "settings": [ "0x166c5e", 0 ] }
+  ]
+}

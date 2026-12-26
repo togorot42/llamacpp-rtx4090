@@ -1,0 +1,4 @@
+__pycache__/
+*.gguf
+quality/logs/
+quality/v/

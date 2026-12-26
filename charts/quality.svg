@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="186" viewBox="0 0 420 186" role="img" aria-labelledby="t d">
+<title id="t">Qwen3.8 27B: questions passed</title><desc id="d">Code: original llama.cpp 62.7%, this repository 63.7%; Reasoning: original llama.cpp 73.6%, this repository 76.0%; Tool calls: original llama.cpp 73.5%, this repository 74.0%</desc>
+<style>
+text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;fill:#1a1a19} .t{font-size:15px;font-weight:600} .l,.n{font-size:12px;fill:#5f5e5a} .v{font-size:12px} .g{font-size:12px;font-weight:600}
+.f{fill:#fff;stroke:#e1e0db} .a{fill:#a6a6a6} .b{fill:#2a78d6}
+@media(prefers-color-scheme:dark){text{fill:#f0efea} .l,.n{fill:#b3b2ab} .f{fill:#1a1a19;stroke:#3a3a37} .a{fill:#8b8b88} .b{fill:#3987e5}}
+</style>
+<rect class="f" x=".5" y=".5" width="419" height="185" rx="8"/>
+<text class="t" x="16" y="26">Qwen3.8 27B: questions passed</text>
+<rect class="a" x="16" y="38" width="10" height="10" rx="2"/><text class="l" x="31" y="47">original llama.cpp</text>
+<rect class="b" x="172" y="38" width="10" height="10" rx="2"/><text class="l" x="187" y="47">this repository</text>
+<text class="n" x="140" y="83" text-anchor="end">Code</text>
+<path class="a" d="M150 66h125.5a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-125.5z"/><text class="v" x="284.5" y="76">62.7%</text>
+<path class="b" d="M150 80h127.5a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-127.5z"/><text class="v" x="286.5" y="90">63.7%</text>
+<text class="n" x="140" y="121" text-anchor="end">Reasoning</text>
+<path class="a" d="M150 104h147.9a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-147.9z"/><text class="v" x="306.9" y="114">73.6%</text>
+<path class="b" d="M150 118h152.8a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-152.8z"/><text class="v" x="311.8" y="128">76.0%</text>
+<text class="n" x="140" y="159" text-anchor="end">Tool calls</text>
+<path class="a" d="M150 142h147.7a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-147.7z"/><text class="v" x="306.7" y="152">73.5%</text>
+<path class="b" d="M150 156h148.7a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-148.7z"/><text class="v" x="307.7" y="166">74.0%</text>
+</svg>

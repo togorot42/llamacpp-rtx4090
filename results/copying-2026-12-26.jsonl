@@ -1,0 +1,18 @@
+{"name": "Qwen3.8 27B", "patches": "01-05", "ngram_mod": false, "copy": 515, "copy_n": 754, "new": 325, "new_n": 1341}
+{"name": "Qwen3.8 27B", "patches": "01-05", "ngram_mod": true, "copy": 661, "copy_n": 754, "new": 325, "new_n": 1341}
+{"name": "Qwen3.8 27B Heretic", "patches": "01-05", "ngram_mod": false, "copy": 557, "copy_n": 754, "new": 396, "new_n": 2500}
+{"name": "Qwen3.8 27B Heretic", "patches": "01-05", "ngram_mod": true, "copy": 692, "copy_n": 754, "new": 374, "new_n": 2500}
+{"name": "Qwen3.8 27B Turbo", "patches": "01-05", "ngram_mod": false, "copy": 516, "copy_n": 754, "new": 297, "new_n": 1366}
+{"name": "Qwen3.8 27B Turbo", "patches": "01-05", "ngram_mod": true, "copy": 667, "copy_n": 754, "new": 296, "new_n": 1366}
+{"name": "Qwen3.6 27B", "patches": "01-02", "ngram_mod": false, "copy": 266, "copy_n": 754, "new": 174, "new_n": 2500}
+{"name": "Qwen3.6 27B", "patches": "01-02", "ngram_mod": true, "copy": 574, "copy_n": 754, "new": 170, "new_n": 2500}
+{"name": "Qwen3.6 35B-A3B", "patches": "01-02", "ngram_mod": false, "copy": 687, "copy_n": 754, "new": 552, "new_n": 2500}
+{"name": "Qwen3.6 35B-A3B", "patches": "01-02", "ngram_mod": true, "copy": 1068, "copy_n": 754, "new": 517, "new_n": 2500}
+{"name": "Gemma 4 26B", "patches": "01-02", "ngram_mod": false, "copy": 574, "copy_n": 833, "new": 365, "new_n": 1490}
+{"name": "Gemma 4 26B", "patches": "01-02", "ngram_mod": true, "copy": 1521, "copy_n": 833, "new": 369, "new_n": 1498}
+{"name": "gpt-oss 20B", "patches": "01-02", "ngram_mod": false, "copy": 377, "copy_n": 1201, "new": 278, "new_n": 2500}
+{"name": "gpt-oss 20B", "patches": "01-02", "ngram_mod": true, "copy": 779, "copy_n": 1864, "new": 279, "new_n": 2500}
+{"name": "Qwen3.5 9B", "patches": "01-02", "ngram_mod": false, "copy": 703, "copy_n": 754, "new": 452, "new_n": 2500}
+{"name": "Qwen3.5 9B", "patches": "01-02", "ngram_mod": true, "copy": 1315, "copy_n": 754, "new": 447, "new_n": 2500}
+{"name": "Devstral Small 2 24B", "patches": "01-02", "ngram_mod": false, "copy": 122, "copy_n": 764, "new": 108, "new_n": 1633}
+{"name": "Devstral Small 2 24B", "patches": "01-02", "ngram_mod": true, "copy": 469, "copy_n": 764, "new": 108, "new_n": 1710}

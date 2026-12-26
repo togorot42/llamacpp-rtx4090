@@ -1,0 +1,1661 @@
+diff --git a/common/arg.cpp b/common/arg.cpp
+index d2be50b65..a32426e13 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -4381,6 +4381,26 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.speculative.draft.n_max = value;
+         }
+     ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_LOOKUP, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_N_MAX"));
++    add_opt(common_arg(
++        {"--spec-draft-tree"}, "N",
++        string_format("draft-dflash2: verify a tree of N draft tokens instead of one chain, needs --parallel 1 (default: %d, 0 = off)", params.speculative.draft.n_tree),
++        [](common_params & params, int value) {
++            if (value < 0 || value > 63) {
++                throw std::invalid_argument("invalid value");
++            }
++            params.speculative.draft.n_tree = value;
++        }
++    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_TREE"));
++    add_opt(common_arg(
++        {"--spec-draft-tree-temp"}, "T",
++        string_format("temperature of the draft probabilities that rank the nodes of the tree (default: %.2f)", (double) params.speculative.draft.tree_temp),
++        [](common_params & params, const std::string & value) {
++            params.speculative.draft.tree_temp = std::stof(value);
++            if (!(params.speculative.draft.tree_temp > 0.0f)) {
++                throw std::invalid_argument("invalid value");
++            }
++        }
++    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_TREE_TEMP"));
+     add_opt(common_arg(
+         {"--spec-draft-n-min"}, "N",
+         string_format("minimum number of draft tokens to use for speculative decoding (default: %d)", params.speculative.draft.n_min),
+diff --git a/common/common.cpp b/common/common.cpp
+index dd0685d86..b19f97908 100644
+--- a/common/common.cpp
++++ b/common/common.cpp
+@@ -2189,6 +2189,14 @@ void common_memory::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, lla
+     }
+ }
+ 
++void common_memory::seq_keep_path(llama_seq_id seq_id, const std::vector<int32_t> & path) const {
++    for (llama_context * ctx : { ctx_tgt, ctx_dft }) {
++        if (ctx && !llama_memory_seq_keep_path(llama_get_memory(ctx), seq_id, path.data(), path.size())) {
++            GGML_ABORT("failed to keep a path of %zu tokens in sequence %d\n", path.size(), seq_id);
++        }
++    }
++}
++
+ void common_memory::seq_add(llama_seq_id seq_id, llama_pos p0, llama_pos p1, llama_pos delta) const {
+     common_context_seq_add(ctx_tgt, seq_id, p0, p1, delta);
+     if (ctx_dft) {
+@@ -2884,6 +2892,9 @@ llama_batch_ext * common_batch::get_sub_batch(int32_t off, int32_t n) {
+         if (t.span != 0 && !(llama_batch_ext_set_pool_span(res, idx, t.span) && llama_batch_ext_set_pool_span_type(res, t.span, (llama_pool_span_type) t.span_type))) {
+             GGML_ABORT("%s: failed to set the span of the entry at index %d\n", __func__, i);
+         }
++        if (t.parent != -2 && !llama_batch_ext_set_parent(res, idx, t.parent >= 0 ? t.parent - off : t.parent)) {
++            GGML_ABORT("%s: failed to set the parent of the entry at index %d\n", __func__, i);
++        }
+         if (t.attn_scope != 0 && !llama_batch_ext_set_attn_scope(res, idx, t.attn_scope)) {
+             GGML_ABORT("%s: failed to set the attention scope of the entry at index %d\n", __func__, i);
+         }
+diff --git a/common/common.h b/common/common.h
+index 92a4d1fd2..80da6f81b 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -351,6 +351,9 @@ struct common_params_speculative_draft {
+     int32_t n_max = 3; // maximum number of tokens to draft during speculative decoding
+     int32_t n_min = 0; // minimum number of draft tokens to use for speculative decoding
+ 
++    int32_t n_tree    = 0;     // draft-dflash2: verify a tree of this many draft tokens instead of one chain (0 = off)
++    float   tree_temp = 1.25f; // temperature of the draft probabilities that rank the nodes of the tree
++
+     float p_split = 0.1f; // speculative decoding split probability
+     float p_min   = 0.0f; // minimum speculative decoding probability (greedy)
+ 
+@@ -434,7 +437,7 @@ struct common_params_speculative {
+                    t == COMMON_SPECULATIVE_TYPE_DRAFT_LILICORR;
+         });
+ 
+-        return needs_rs_seq ? draft.n_max : 0u;
++        return needs_rs_seq ? std::max(draft.n_max, draft.n_tree) : 0u;
+     }
+ };
+ 
+@@ -1147,6 +1150,7 @@ struct common_memory {
+ 
+     // aborts execution on failure
+     void seq_rm (llama_seq_id seq_id, llama_pos p0, llama_pos p1) const;
++    void seq_keep_path(llama_seq_id seq_id, const std::vector<int32_t> & path) const; // see llama_memory_seq_keep_path()
+     void seq_add(llama_seq_id seq_id, llama_pos p0, llama_pos p1, llama_pos delta) const;
+     void seq_cp (llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) const;
+ };
+@@ -1174,6 +1178,7 @@ struct common_batch {
+         int32_t      span = 0; // see llama_batch_ext_set_pool_span()
+         int32_t      span_type = 0; // see llama_batch_ext_set_pool_span_type()
+         int32_t      attn_scope = 0; // see llama_batch_ext_set_attn_scope()
++        int32_t      parent = -2; // see llama_batch_ext_set_parent(), -2 if none
+         int32_t      embd_row = -1; // see add_embd_row(), -1 if none
+         int32_t      state_row = -1; // see set_embd_state_row(), -1 if none
+         const embd_source * source = nullptr;
+diff --git a/common/sampling.cpp b/common/sampling.cpp
+index 7c2e60972..ce8de2636 100644
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -872,6 +872,39 @@ std::vector<llama_token> common_sampler_sample_and_accept_n(struct common_sample
+     return result;
+ }
+ 
++std::vector<llama_token> common_sampler_sample_and_accept_tree(struct common_sampler * gsmpl, struct llama_context * ctx, const std::vector<int> & idxs, const llama_tokens & draft, const std::vector<int32_t> & parents, std::vector<int32_t> & path, bool grammar_first) {
++    GGML_ASSERT(idxs.size() == draft.size() + 1 && parents.size() == draft.size());
++
++    const llama_vocab * vocab = llama_model_get_vocab(llama_get_model(ctx));
++
++    std::vector<llama_token> result;
++
++    path.clear();
++    for (int32_t cur = 0; cur >= 0;) {
++        path.push_back(cur);
++
++        const llama_token id = common_sampler_sample(gsmpl, ctx, idxs[cur], grammar_first);
++
++        common_sampler_accept(gsmpl, id, true);
++
++        result.push_back(id);
++
++        // an EOG is not output and must not stay in the context
++        int32_t next = -1;
++        if (!llama_vocab_is_eog(vocab, id)) {
++            for (int32_t i = cur + 1; i <= (int32_t) draft.size(); ++i) {
++                if (parents[i - 1] == cur && draft[i - 1] == id) {
++                    next = i;
++                    break;
++                }
++            }
++        }
++        cur = next;
++    }
++
++    return result;
++}
++
+ static float prob_of(const llama_token_data * data, size_t n, llama_token id) {
+     for (size_t k = 0; k < n; ++k) {
+         if (data[k].id == id) {
+diff --git a/common/sampling.h b/common/sampling.h
+index f19bd27c4..19f8fa16c 100644
+--- a/common/sampling.h
++++ b/common/sampling.h
+@@ -86,6 +86,11 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
+ std::vector<llama_token> common_sampler_sample_and_accept_n(struct common_sampler * gsmpl, struct llama_context * ctx, const std::vector<int> & idxs, const llama_tokens & draft, bool grammar_first = false);
+ 
+ // as above, but verifies by rejection sampling; draft_q holds the draft's candidates per token
++// The draft is a tree: node 0 is the last sampled token, node i > 0 is draft[i - 1] and its parent is the node parents[i - 1] < i.
++// Every node is sampled from the logits of its own branch, so the output has the distribution of the target.
++// path receives the nodes to keep in the context, result[i] was sampled after path[i].
++std::vector<llama_token> common_sampler_sample_and_accept_tree(struct common_sampler * gsmpl, struct llama_context * ctx, const std::vector<int> & idxs, const llama_tokens & draft, const std::vector<int32_t> & parents, std::vector<int32_t> & path, bool grammar_first = false);
++
+ std::vector<llama_token> common_sampler_sample_and_accept_n_rejection(struct common_sampler * gsmpl, struct llama_context * ctx, const std::vector<int> & idxs, const llama_tokens & draft, const std::vector<std::vector<llama_token_data>> & draft_q, bool grammar_first = false);
+ 
+ // assume idxs == [ 0, 1, 2, ..., draft.size() ]
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index c91ab11c3..6cc5fb462 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -12,6 +12,7 @@
+ #include "sampling.h"
+ 
+ #include <algorithm>
++#include <functional>
+ #include <cassert>
+ #include <cmath>
+ #include <cstring>
+@@ -1286,6 +1287,11 @@ public:
+                         const llama_pos p          = batch_in.tokens[row].pos[0];
+                         const llama_pos pos_arr[4] = { p, p, p, 0 };
+                         batch_inject.add_embd_row(row, pos_arr, seq_id, false);
++
++                        // the rows of a token tree, their K/V do not depend on each other: seq_keep_path() drops the rejected ones
++                        const int32_t parent = batch_in.tokens[row].parent;
++                        batch_inject.tokens.back().parent = parent >= 0 ? parent - i_batch_beg[seq_id] : parent;
++                        GGML_ASSERT(parent == -2 || n_chunk == n_rows);
+                     }
+ 
+                     const int32_t rc = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch_inject.get());
+@@ -1692,6 +1698,76 @@ public:
+ struct common_speculative_impl_draft_dflash2 final : public common_speculative_impl_draft_dflash {
+     int32_t selector_top_k = 0;
+ 
++    // --spec-draft-tree: the n_nodes most likely prefixes of the lattice, as a tree
++    // rows: one lattice row per depth 1..n_depth, [top_k ids, top_k*top_k scores] with the scores of the successors by predecessor
++    struct tree_node {
++        float   lp;     // log probability of the prefix
++        int32_t parent;
++        int32_t depth;
++        int32_t k;      // candidate in the row of its depth
++    };
++    std::vector<tree_node> tree_heap;
++    std::vector<tree_node> tree_nodes;
++    std::vector<int32_t>   tree_size;
++    std::vector<std::vector<int32_t>> tree_children;
++
++    void draft_tree(const float * rows, size_t stride, int32_t n_depth, int32_t n_nodes, llama_tokens & result, std::vector<int32_t> & parents) {
++        const auto less = [](const tree_node & a, const tree_node & b) { return a.lp < b.lp; };
++        const int32_t top_k = selector_top_k;
++
++        const auto expand = [&](int32_t parent, int32_t depth, int32_t k, float lp) {
++            if (depth == n_depth) {
++                return;
++            }
++            const float * scores = rows + (size_t) depth*stride + top_k + (size_t) k*top_k; // the row of depth + 1
++            const float   s_max  = *std::max_element(scores, scores + top_k);
++            float sum = 0.0f;
++            for (int32_t j = 0; j < top_k; ++j) {
++                sum += std::exp((scores[j] - s_max)/params.tree_temp);
++            }
++            const float lp0 = lp - std::log(sum);
++            for (int32_t j = 0; j < top_k; ++j) {
++                tree_heap.push_back({ lp0 + (scores[j] - s_max)/params.tree_temp, parent, depth + 1, j });
++                std::push_heap(tree_heap.begin(), tree_heap.end(), less);
++            }
++        };
++
++        tree_heap.clear();
++        tree_nodes.assign(1, { 0.0f, -1, 0, 0 });
++        expand(0, 0, 0, 0.0f);
++        while (!tree_heap.empty() && (int32_t) tree_nodes.size() <= n_nodes) {
++            std::pop_heap(tree_heap.begin(), tree_heap.end(), less);
++            const tree_node cur = tree_heap.back();
++            tree_heap.pop_back();
++            tree_nodes.push_back(cur);
++            expand((int32_t) tree_nodes.size() - 1, cur.depth, cur.k, cur.lp);
++        }
++
++        // depth-first order, the smallest subtrees first: the recurrent state of a node is only saved for the children after an inner one
++        const int32_t n = tree_nodes.size();
++        tree_size.assign(n, 1);
++        tree_children.resize(n);
++        for (auto & c : tree_children) {
++            c.clear();
++        }
++        for (int32_t i = n - 1; i > 0; --i) {
++            tree_size[tree_nodes[i].parent] += tree_size[i];
++        }
++        for (int32_t i = 1; i < n; ++i) {
++            tree_children[tree_nodes[i].parent].push_back(i);
++        }
++        const std::function<void(int32_t, int32_t)> visit = [&](int32_t i, int32_t id) {
++            auto & children = tree_children[i];
++            std::stable_sort(children.begin(), children.end(), [&](int32_t a, int32_t b) { return tree_size[a] < tree_size[b]; });
++            for (const int32_t c : children) {
++                result.push_back((llama_token) rows[(size_t) (tree_nodes[c].depth - 1)*stride + tree_nodes[c].k]);
++                parents.push_back(id);
++                visit(c, (int32_t) result.size());
++            }
++        };
++        visit(0, 0);
++    }
++
+     // probabilistic drafting: one generator per sequence and the seed it was last seeded with (-1: reseed)
+     std::vector<std::mt19937> dflash2_rng;
+     std::vector<int64_t>      dflash2_seed;
+@@ -1775,6 +1851,13 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+             const float * lattice = llama_get_embeddings_nextn(ctx_dft);
+             GGML_ASSERT(lattice && "DFlash2 selector produced no lattice");
+ 
++            if (params.n_tree > 0 && dp.result_parent) {
++                const int32_t n_depth = dp.n_depth > 0 ? std::min(dp.n_depth, n_block_tokens - 1) : n_block_tokens - 1;
++                const int32_t n_nodes = dp.n_max   > 0 ? std::min(dp.n_max, params.n_tree)        : params.n_tree;
++                draft_tree(lattice + (size_t) (beg + 1)*n_embd_dec, n_embd_dec, n_depth, n_nodes, result, *dp.result_parent);
++                continue;
++            }
++
+             // DFlash2 can instead sample each step and hand q to the verifier for rejection sampling
+             const bool sample = params.probabilistic && dp.result_q;
+ 
+@@ -3675,14 +3758,19 @@ void common_speculative_draft(common_speculative * spec) {
+             if (dp.drafting && !result.empty()) {
+                 dp.drafting = false;
+ 
+-                if (dp.n_max > 0) {
+-                    if (!result.empty() && (int) result.size() > dp.n_max) {
+-                        SPC_DBG("truncating draft to %d tokens\n", dp.n_max);
+-                        result.resize(dp.n_max);
++                const bool    is_tree = dp.result_parent && !dp.result_parent->empty();
++                const int32_t n_max   = !is_tree && dp.n_depth > 0 ? (dp.n_max > 0 ? std::min(dp.n_max, dp.n_depth) : dp.n_depth) : dp.n_max;
++                if (n_max > 0) {
++                    if (!result.empty() && (int) result.size() > n_max) {
++                        SPC_DBG("truncating draft to %d tokens\n", n_max);
++                        result.resize(n_max);
++                        if (is_tree) {
++                            dp.result_parent->resize(n_max);
++                        }
+ 
+                         // trim the candidates only if the drafter produced them (n-gram drafters do not)
+                         if (dp.result_q && !dp.result_q->empty()) {
+-                            dp.result_q->resize(dp.n_max);
++                            dp.result_q->resize(n_max);
+                         }
+                     }
+                 }
+diff --git a/common/speculative.h b/common/speculative.h
+index 949114f35..1e62d6ca8 100644
+--- a/common/speculative.h
++++ b/common/speculative.h
+@@ -76,6 +76,14 @@ struct common_speculative_draft_params {
+     // candidate distribution per drafted token; set it to make draft-simple, draft-mtp and draft-dflash2 sample
+     std::vector<std::vector<llama_token_data>> * result_q = nullptr;
+ 
++    // if set, a drafter can return a tree: result[i] is node i + 1, its parent is the node (*result_parent)[i] <= i,
++    // node 0 is id_last. The nodes are in depth-first order, the largest subtree of a node is the last one
++    // left empty by the drafters that return a chain
++    std::vector<int32_t> * result_parent = nullptr;
++
++    // limits the length of a branch, n_max then limits the nodes (-1 disabled)
++    int32_t n_depth = -1;
++
+     // the target's temp and seed, read only when the drafter samples probabilistically
+     float    temp = 1.0f;
+     uint32_t seed = LLAMA_DEFAULT_SEED;
+diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
+index 9a824d401..46d916c51 100644
+--- a/ggml/include/ggml.h
++++ b/ggml/include/ggml.h
+@@ -2367,6 +2367,15 @@ extern "C" {
+             bool                  masked);
+ 
+     // sx is F32, F16 or BF16, the result has the type of sx
++    // like ggml_ssm_conv for the nodes of a token tree (one sequence): tap j of node i reads the column cols[j, i] of sx,
++    // so that a node follows its parent and not its left neighbour
++    // cols: I32 [d_conv, n_t]
++    GGML_API struct ggml_tensor * ggml_ssm_conv_tree(
++            struct ggml_context * ctx,
++            struct ggml_tensor  * sx,
++            struct ggml_tensor  * c,
++            struct ggml_tensor  * cols);
++
+     GGML_API struct ggml_tensor * ggml_ssm_conv(
+             struct ggml_context * ctx,
+             struct ggml_tensor  * sx,
+@@ -2521,6 +2530,14 @@ extern "C" {
+     // the output packs the attention scores followed by K state snapshots, most-recent first (slot 0 = final state,
+     // slot s = state s tokens back). when n_tokens < K only slots 0..n_tokens-1 are written. when n_tokens > K only
+     // slot 0 is guaranteed; backends may leave slots 1..K-1 unwritten.
++    // the new tokens are the nodes of a tree in depth-first order, each one runs from the state of its parent
++    // n_rep has the long form [n_rep, idx[n_pend], ops[n_tokens]]: idx lists the pending tokens to replay, ops[t] is
++    //   bits 0-7:  1 + the slot to load the state from before token t, 0: go on from the current state
++    //   bits 8-15: 1 + the slot to save the state to after token t, 0: none
++    //   bit  16:   leaf, the token reads its state but the current state stays the one of its parent
++    #define GGML_GDN_TREE_SLOTS 4
++    GGML_API void ggml_gated_delta_net_set_tree(struct ggml_tensor * a);
++
+     GGML_DEPRECATED(GGML_API struct ggml_tensor * ggml_gated_delta_net(
+             struct ggml_context * ctx,
+             struct ggml_tensor  * q,
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index f1886918c..992c6b699 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -10161,6 +10161,8 @@ static void ggml_compute_forward_ssm_conv_t(
+ void ggml_compute_forward_ssm_conv(
+         const ggml_compute_params * params,
+         ggml_tensor * dst) {
++    GGML_ASSERT(dst->src[2] == nullptr && "token trees are only implemented for CUDA");
++
+     switch (dst->src[0]->type) {
+         case GGML_TYPE_F32:
+             {
+@@ -11596,6 +11598,8 @@ static void ggml_compute_forward_gated_delta_net_t(
+ void ggml_compute_forward_gated_delta_net(
+         const ggml_compute_params * params,
+         ggml_tensor * dst) {
++    GGML_ASSERT(ggml_get_op_params_i32(dst, 3) == 0 && "token trees are only implemented for CUDA");
++
+     const ggml_tensor * src0 = dst->src[0];
+ 
+     switch (src0->type) {
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 5d131a06c..d85cb2b0f 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -1549,6 +1549,12 @@ static int ggml_cuda_try_fuse_ssm_conv_hist(ggml_backend_cuda_context * cuda_ctx
+     args.store_sj = store->nb[1]/sizeof(float);
+     args.store_ss = store->nb[2]/sizeof(float);
+     args.n_dst    = n_dst;
++    if (conv->src[2]) {
++        if (n_t > 64 || S != 1) {
++            return 0;
++        }
++        args.tree = (const int32_t *) conv->src[2]->data;
++    }
+ 
+     ggml_cuda_op_ssm_conv_state(*cuda_ctx, args, w, silu);
+     return n - 1;
+@@ -1587,7 +1593,7 @@ static int ggml_cuda_try_fuse_ssm_conv_state(ggml_backend_cuda_context * cuda_ct
+     const ggml_tensor * xt      = cat->src[1];
+     const ggml_tensor * w       = conv->src[1];
+ 
+-    if ((n_cast && state_x != cgraph->nodes[i]) || ggml_get_op_params_i32(cat, 0) != 0 || xt->op != GGML_OP_TRANSPOSE ||
++    if ((n_cast && state_x != cgraph->nodes[i]) || conv->src[2] || ggml_get_op_params_i32(cat, 0) != 0 || xt->op != GGML_OP_TRANSPOSE ||
+         tail->src[0] != cat || tail->view_src != cat || nd[3]->src[0] != tail || nd[3]->src[1] != store || conv->src[0] != cat ||
+         silu->src[0] != conv || ggml_get_unary_op(silu) != GGML_UNARY_OP_SILU) {
+         return 0;
+diff --git a/ggml/src/ggml-cuda/gated_delta_net.cu b/ggml/src/ggml-cuda/gated_delta_net.cu
+index 380f9a803..65704f4f5 100644
+--- a/ggml/src/ggml-cuda/gated_delta_net.cu
++++ b/ggml/src/ggml-cuda/gated_delta_net.cu
+@@ -17,6 +17,8 @@ struct gdn_replay_args {
+     const float *   pv;    // [S_v, H, n_pend, n_seqs]
+     const float *   pgb;   // [g0, H, 2*n_pend, n_seqs], gates then betas
+     const int32_t * n_rep; // [n_seqs]
++    const int32_t * path;  // [n_pend] the pending tokens to replay, null: the first n_rep
++    const int32_t * ops;   // [n_tokens] token tree, see ggml_gated_delta_net_set_tree
+     int64_t         sk1, sk2, sk3; // head, token and seq strides in floats
+     int64_t         sv1, sv2, sv3;
+     int64_t         sg1, sg2, sg3;
+@@ -47,7 +49,8 @@ static __device__ __forceinline__ float gdn_rms_norm_scale(const T * row, const
+ 
+ // T: type of q, k and v
+ // prologue: q and k are the raw rows, beta the logits and g the alpha of the gate (see ggml_cuda_gated_delta_net_prologue)
+-template <typename T, int S_v, bool KDA, bool keep_rs_t, bool replay = false, int cols_per_warp = gdn_cols_per_warp, bool prologue = false>
++// tree: the new tokens are the nodes of a tree, see ggml_gated_delta_net_set_tree
++template <typename T, int S_v, bool KDA, bool keep_rs_t, bool replay = false, int cols_per_warp = gdn_cols_per_warp, bool prologue = false, bool tree = false>
+ __global__ void __launch_bounds__((ggml_cuda_get_physical_warp_size() < S_v ? ggml_cuda_get_physical_warp_size() : S_v) * 4, 2)
+ gated_delta_net_cuda(const T *     q,
+                                      const T *     k,
+@@ -76,6 +79,7 @@ gated_delta_net_cuda(const T *     q,
+                                      int           K,
+                                      const gdn_replay_args rep) {
+     static_assert(!prologue || (!KDA && !keep_rs_t && S_v == 128), "the prologue is for S_v 128 without KDA");
++    static_assert(!tree || (!KDA && !keep_rs_t && replay), "a token tree needs the replay and no KDA");
+     const uint32_t h_idx    = blockIdx.x;
+     const uint32_t sequence = blockIdx.y;
+ 
+@@ -121,7 +125,8 @@ gated_delta_net_cuda(const T *     q,
+         const float * pv  = rep.pv  + sequence * rep.sv3 + h_idx * rep.sv1;
+         const float * pgb = rep.pgb + sequence * rep.sg3 + h_idx * rep.sg1;
+ 
+-        for (int t = 0; t < n_r; t++) {
++        for (int t_r = 0; t_r < n_r; t_r++) {
++            const int     t        = rep.path ? rep.path[t_r] : t_r;
+             const float * k_t      = pk + t * rep.sk2;
+             const float   v_col    = pv[t * rep.sv2 + col];
+             const float * g_t      = pgb + t * rep.sg2;
+@@ -162,7 +167,22 @@ gated_delta_net_cuda(const T *     q,
+         }
+     }
+ 
++    // tree: states of the nodes that still have a subtree to run
++    [[maybe_unused]] float saved[tree ? GGML_GDN_TREE_SLOTS : 1][rows_per_lane];
++
+     for (int t = 0; t < n_tokens; t++) {
++        [[maybe_unused]] int op = 0;
++        if constexpr (tree) {
++            op = rep.ops[t];
++            const int slot = (op & 0xff) - 1;
++            if (slot >= 0) {
++#pragma unroll
++                for (int r = 0; r < rows_per_lane; r++) {
++                    s_shard[r] = saved[slot][r];
++                }
++            }
++        }
++
+         const T * q_t = q + iq3 * sq3 + t * sq2 + iq1 * sq1;
+         const T * k_t = k + iq3 * sq3 + t * sq2 + iq1 * sq1;
+         const T * v_t = v + sequence * sv3 + t * sv2 + h_idx * sv1;
+@@ -247,8 +267,24 @@ gated_delta_net_cuda(const T *     q,
+             float attn_partial = 0.0f;
+ #pragma unroll
+             for (int r = 0; r < rows_per_lane; r++) {
+-                s_shard[r]  = g_val * s_shard[r] + k_reg[r] * delta_col;
+-                attn_partial += s_shard[r] * q_reg[r];
++                if constexpr (tree) {
++                    const float s_new = g_val * s_shard[r] + k_reg[r] * delta_col;
++                    attn_partial += s_new * q_reg[r];
++                    s_shard[r] = (op >> 16) & 1 ? s_shard[r] : s_new;
++                } else {
++                    s_shard[r]  = g_val * s_shard[r] + k_reg[r] * delta_col;
++                    attn_partial += s_shard[r] * q_reg[r];
++                }
++            }
++
++            if constexpr (tree) {
++                const int slot = ((op >> 8) & 0xff) - 1;
++                if (slot >= 0) {
++#pragma unroll
++                    for (int r = 0; r < rows_per_lane; r++) {
++                        saved[slot][r] = s_shard[r];
++                    }
++                }
+             }
+ 
+             float attn_col = warp_reduce_sum<lanes_per_col, true>(attn_partial);
+@@ -350,6 +386,24 @@ static void launch_gated_delta_net(
+     const uint3 rq3_magic   = init_fastdiv_values(rq3);
+ 
+     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(grid_dims, block_dims, 0, stream);
++    if constexpr (!KDA && !keep_rs_t && replay) {
++        if (rep.ops) {
++            GGML_ASSERT(S_v == 128 && n_seqs == 1 && "token trees are only implemented for a state of 128");
++            if (prologue) {
++                ggml_cuda_kernel_launch(gated_delta_net_cuda<T, 128, false, false, true, gdn_cols_per_warp, true, true>, launch_params,
++                    q_d, k_d, v_d, g_d, b_d, s_d, dst_d, state_d, H,
++                    n_tokens, n_seqs, sq1, sq2, sq3, sv1, sv2, sv3,
++                    sb1, sb2, sb3, neqk1_magic, rq3_magic, scale, state_slot_stride, K, rep);
++            } else {
++                ggml_cuda_kernel_launch(gated_delta_net_cuda<T, 128, false, false, true, gdn_cols_per_warp, false, true>, launch_params,
++                    q_d, k_d, v_d, g_d, b_d, s_d, dst_d, state_d, H,
++                    n_tokens, n_seqs, sq1, sq2, sq3, sv1, sv2, sv3,
++                    sb1, sb2, sb3, neqk1_magic, rq3_magic, scale, state_slot_stride, K, rep);
++            }
++            return;
++        }
++    }
++    GGML_ASSERT(rep.ops == nullptr);
+     if constexpr (!KDA && !keep_rs_t) {
+         if (prologue) {
+             GGML_ASSERT(S_v == 128);
+@@ -548,6 +602,12 @@ static void ggml_cuda_op_gated_delta_net_t(
+         rep.pv     = (const float *) src_pv->data;
+         rep.pgb    = (const float *) src_pgb->data;
+         rep.n_rep  = (const int32_t *) dst->src[9]->data;
++        if (ggml_get_op_params_i32(dst, 3) != 0) {
++            rep.path = rep.n_rep + 1;
++            if (ggml_get_op_params_i32(dst, 4) != 0) {
++                rep.ops = rep.path + ggml_get_op_params_i32(dst, 1);
++            }
++        }
+         rep.sk1    = src_pend->nb[1] / sizeof(float);
+         rep.sk2    = src_pend->nb[2] / sizeof(float);
+         rep.sk3    = src_pend->nb[3] / sizeof(float);
+diff --git a/ggml/src/ggml-cuda/ssm-conv.cu b/ggml/src/ggml-cuda/ssm-conv.cu
+index e51f0f8f5..460acae9a 100644
+--- a/ggml/src/ggml-cuda/ssm-conv.cu
++++ b/ggml/src/ggml-cuda/ssm-conv.cu
+@@ -126,6 +126,28 @@ static __global__ void ssm_conv_long_token(const T * __restrict__ src0, const fl
+     }
+ }
+ 
++// the arithmetic of ssm_conv for the nodes of a token tree, see ggml_ssm_conv_tree
++template <typename T, bool apply_silu, size_t split_d_inner, size_t d_conv>
++static __global__ void ssm_conv_tree(const T * src0, const float * src1, const int32_t * cols, const int stride_x, const int stride_w,
++                                     T * dst, const int stride_y, const int n_t) {
++    const int c = blockIdx.x * split_d_inner + threadIdx.x;
++
++    float w[d_conv];
++#pragma unroll
++    for (size_t j = 0; j < d_conv; j++) {
++        w[j] = src1[c * stride_w + j];
++    }
++
++    for (int i = 0; i < n_t; i++) {
++        float sumf = 0.0f;
++#pragma unroll
++        for (size_t j = 0; j < d_conv; j++) {
++            sumf += ggml_cuda_cast<float>(src0[c * stride_x + cols[i * d_conv + j]]) * w[j];
++        }
++        dst[i * stride_y + c] = ggml_cuda_cast<T>(apply_silu ? ggml_cuda_op_silu_single(sumf) : sumf);
++    }
++}
++
+ // the arithmetic of ssm_conv<T, true, ...>, column k of [window | x] is read from where it is stored
+ // the window is rounded to T as the copy of the state to T does
+ static constexpr int64_t conv_state_seg = 64;
+@@ -182,7 +204,12 @@ static __global__ void ssm_conv_state(const ggml_cuda_ssm_conv_state<T> args, co
+     for (int64_t i = t_begin; i < t_end; i++) {
+         float sumf = 0.0f;
+ 
+-        if (i == t_begin) {
++        if (args.tree) {
++            // the taps of a node are its ancestors
++            for (size_t j = 0; j < d_conv; j++) {
++                x[(i + j) % d_conv] = col(args.tree[i * d_conv + j]);
++            }
++        } else if (i == t_begin) {
+             for (size_t j = 0; j < d_conv; j++) {
+                 x[(i + j) % d_conv] = col(i + j);
+             }
+@@ -220,6 +247,7 @@ void ggml_cuda_op_ssm_conv_state(ggml_backend_cuda_context & ctx, const ggml_cud
+     GGML_ASSERT(nc == 4 && nr % threads == 0);
+     GGML_ASSERT(args.n_dst >= 1 && args.n_dst <= nc - 1 + n_t);
+     GGML_ASSERT(n_t <= conv_state_seg || args.n_dst <= n_t);
++    GGML_ASSERT(!args.tree || (n_t <= conv_state_seg && n_s == 1));
+     GGML_ASSERT(conv_w->type == GGML_TYPE_F32 && conv_w->nb[0] == sizeof(float));
+     GGML_ASSERT(silu_dst->nb[0] == sizeof(T));
+ 
+@@ -299,6 +327,29 @@ void ggml_cuda_op_ssm_conv(ggml_backend_cuda_context & ctx, ggml_tensor * dst, g
+ 
+     GGML_ASSERT(src1->type == GGML_TYPE_F32);
+     GGML_ASSERT(out->type == src0->type);
++
++    if (dst->src[2]) {
++        GGML_ASSERT(nc == 4 && n_s == 1 && nr % 128 == 0 && !fuse_bias);
++        const auto launch_tree = [&](auto type_tag) {
++            using T = decltype(type_tag);
++            const auto run = [&](auto silu) {
++                ssm_conv_tree<T, decltype(silu)::value, 128, 4><<<nr / 128, 128, 0, stream>>>(
++                    (const T *) src0->data, src1_d, (const int32_t *) dst->src[2]->data, (int) (src0->nb[1] / sizeof(T)), (int) (src1->nb[1] / sizeof(float)),
++                    (T *) out->data, (int) (out->nb[1] / sizeof(T)), (int) n_t);
++            };
++            if (fuse_silu) {
++                run(std::true_type{});
++            } else {
++                run(std::false_type{});
++            }
++        };
++        switch (src0->type) {
++            case GGML_TYPE_F32:  launch_tree(float{});       break;
++            case GGML_TYPE_BF16: launch_tree(nv_bfloat16{}); break;
++            default: GGML_ABORT("unsupported type %s", ggml_type_name(src0->type));
++        }
++        return;
++    }
+     if (fuse_bias) {
+         GGML_ASSERT(bias->type == GGML_TYPE_F32);
+         GGML_ASSERT(ggml_is_contiguous(bias));
+diff --git a/ggml/src/ggml-cuda/ssm-conv.cuh b/ggml/src/ggml-cuda/ssm-conv.cuh
+index f13f74ea0..76207b03f 100644
+--- a/ggml/src/ggml-cuda/ssm-conv.cuh
++++ b/ggml/src/ggml-cuda/ssm-conv.cuh
+@@ -21,6 +21,7 @@ struct ggml_cuda_ssm_conv_state {
+     int64_t         store_sj;
+     int64_t         store_ss;
+     int64_t         n_dst;
++    const int32_t * tree;     // [d_conv, n_t] columns of [window | x] read by each token (one seq), null: a chain
+ };
+ 
+ template <typename T>
+diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
+index 9ff564a2c..b8c4041ea 100644
+--- a/ggml/src/ggml.c
++++ b/ggml/src/ggml.c
+@@ -5861,6 +5861,22 @@ struct ggml_tensor * ggml_ssm_conv(
+     return result;
+ }
+ 
++struct ggml_tensor * ggml_ssm_conv_tree(
++        struct ggml_context * ctx,
++        struct ggml_tensor  * sx,
++        struct ggml_tensor  * c,
++        struct ggml_tensor  * cols) {
++    struct ggml_tensor * result = ggml_ssm_conv(ctx, sx, c);
++
++    GGML_ASSERT(result->ne[2] == 1);
++    GGML_ASSERT(cols->type == GGML_TYPE_I32 && ggml_is_contiguous(cols));
++    GGML_ASSERT(cols->ne[0] == c->ne[0] && cols->ne[1] == result->ne[1] && ggml_is_matrix(cols));
++
++    result->src[2] = cols;
++
++    return result;
++}
++
+ // ggml_ssm_scan
+ 
+ struct ggml_tensor * ggml_ssm_scan(
+@@ -6638,7 +6654,11 @@ static struct ggml_tensor * ggml_gated_delta_net_impl(
+         GGML_ASSERT(pend_k->ne[0]  == k->ne[0] && pend_k->ne[1]  == k->ne[1] && pend_k->ne[3]  == n_seqs);
+         GGML_ASSERT(pend_v->ne[0]  == S_v      && pend_v->ne[1]  == H        && pend_v->ne[2]  == n_pend   && pend_v->ne[3]  == n_seqs);
+         GGML_ASSERT(pend_gb->ne[0] == g->ne[0] && pend_gb->ne[1] == H        && pend_gb->ne[2] == 2*n_pend && pend_gb->ne[3] == n_seqs);
+-        GGML_ASSERT(ggml_is_contiguous(n_rep) && ggml_nelements(n_rep) == n_seqs);
++        // one sequence can have the long form: [n_rep, the pending tokens to replay (n_pend), one op per new token (n_tokens)],
++        // see ggml_gated_delta_net_set_tree
++        const bool path = n_seqs == 1 && ggml_nelements(n_rep) == 1 + n_pend + n_tokens;
++        GGML_ASSERT(ggml_is_contiguous(n_rep) && (ggml_nelements(n_rep) == n_seqs || path));
++        ggml_set_op_params_i32(result, 3, path ? 1 : 0);
+ 
+         ggml_set_op_params_i32(result, 1, (int32_t) n_pend);
+         ggml_set_op_params_i32(result, 2, keep ? 1 : 0);
+@@ -6668,6 +6688,13 @@ struct ggml_tensor * ggml_gated_delta_net_ext(
+     return ggml_gated_delta_net_impl(ctx, q, k, v, g, beta, state, pend_k, pend_v, pend_gb, n_rep, 1, keep);
+ }
+ 
++void ggml_gated_delta_net_set_tree(struct ggml_tensor * a) {
++    GGML_ASSERT(a->op == GGML_OP_GATED_DELTA_NET && a->src[9] != NULL && a->src[3]->ne[0] == 1);
++    GGML_ASSERT(ggml_get_op_params_i32(a, 2) == 1 && ggml_get_op_params_i32(a, 3) == 1);
++
++    ggml_set_op_params_i32(a, 4, 1);
++}
++
+ struct ggml_tensor * ggml_gated_delta_net(
+         struct ggml_context * ctx,
+         struct ggml_tensor  * q,
+diff --git a/include/llama.h b/include/llama.h
+index ad6da2f12..1d1f06390 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -43,10 +43,10 @@
+ #define LLAMA_FILE_MAGIC_GGSQ 0x67677371u // 'ggsq'
+ 
+ #define LLAMA_SESSION_MAGIC   LLAMA_FILE_MAGIC_GGSN
+-#define LLAMA_SESSION_VERSION 11
++#define LLAMA_SESSION_VERSION 1011 // local: the pending path of a token tree
+ 
+ #define LLAMA_STATE_SEQ_MAGIC   LLAMA_FILE_MAGIC_GGSQ
+-#define LLAMA_STATE_SEQ_VERSION 4
++#define LLAMA_STATE_SEQ_VERSION 1004 // local: the pending path of a token tree
+ 
+ #ifdef __cplusplus
+ extern "C" {
+diff --git a/src/llama-batch.cpp b/src/llama-batch.cpp
+index f1ac0daf4..f5d987bd9 100644
+--- a/src/llama-batch.cpp
++++ b/src/llama-batch.cpp
+@@ -332,6 +332,23 @@ bool llama_batch_allocr::init(
+             attn_scope.resize(n_tok, 0);
+             attn_scope[i] = tok.attn_scope;
+         }
++        if (tok.parent != -2) {
++            parent.resize(n_tok, -2);
++            parent[i] = tok.parent;
++        }
++    }
++
++    // a token tree is the whole batch: one sequence, parents first, every token right after its parent in the positions
++    if (!parent.empty()) {
++        for (int32_t i = 0; i < n_tok; ++i) {
++            const int32_t p = parent[i];
++            const bool ok = batch_inp.tokens[i].seq_ids == batch_inp.tokens[0].seq_ids && batch_inp.tokens[i].seq_ids.size() == 1 &&
++                (i == 0 ? p == -1 : p >= 0 && p < i && pos[i] == pos[p] + 1);
++            if (!ok) {
++                LLAMA_LOG_ERROR("%s: entry %d (parent %d) is not a node of a token tree\n", __func__, i, p);
++                return false;
++            }
++        }
+     }
+ 
+     // a span is one run of entries in one sequence
+@@ -450,6 +467,7 @@ bool llama_batch_allocr::init(
+             /*.span         =*/ span.empty() ? nullptr : span.data(),
+             /*.span_type    =*/ span_type.empty() ? nullptr : span_type.data(),
+             /*.attn_scope   =*/ attn_scope.empty() ? nullptr : attn_scope.data(),
++            /*.parent       =*/ parent.empty() ? nullptr : parent.data(),
+             /*.data         =*/ {},
+         };
+ 
+@@ -616,7 +634,7 @@ bool llama_batch_allocr::init(
+                     return false;
+                 }
+ 
+-                if (pos < cur_seq_pos[seq_id]) {
++                if (pos < cur_seq_pos[seq_id] && parent.empty()) {
+                     LLAMA_LOG_ERROR("%s: sequence %d positions are decreasing (not allowed)\n", __func__, seq_id);
+                     return false;
+                 }
+@@ -678,6 +696,7 @@ llama_ubatch llama_batch_allocr::ubatch_reserve(uint32_t n_seq_tokens, uint32_t
+         /*.span         =*/ nullptr,
+         /*.span_type    =*/ nullptr,
+         /*.attn_scope   =*/ nullptr,
++        /*.parent       =*/ nullptr,
+         /*.data         =*/ std::move(udata),
+     };
+ 
+@@ -998,6 +1017,7 @@ void llama_batch_allocr::clear() {
+     n_spans = 0;
+     span_type   .clear();
+     attn_scope  .clear();
++    parent      .clear();
+ 
+     for (auto & cur : seq_pos) {
+         cur.clear();
+@@ -1060,6 +1080,10 @@ llama_ubatch llama_batch_allocr::ubatch_add(const std::vector<int32_t> & idxs, u
+     udata->span_type .resize(span.empty() ? 0 : n_tokens);
+     udata->attn_scope.resize(attn_scope.empty() ? 0 : n_tokens);
+ 
++    // a token tree cannot be split
++    GGML_ASSERT(parent.empty() || (idxs.size() == parent.size() && std::is_sorted(idxs.begin(), idxs.end())));
++    udata->parent = parent;
++
+     udata->batch_idxs = idxs;
+     udata->seq_id_data.reserve(n_tokens);
+ 
+@@ -1152,6 +1176,7 @@ llama_ubatch llama_batch_allocr::ubatch_add(const std::vector<int32_t> & idxs, u
+         /*.span         =*/ udata->span.empty() ? nullptr : udata->span.data(),
+         /*.span_type    =*/ udata->span_type.empty() ? nullptr : udata->span_type.data(),
+         /*.attn_scope   =*/ udata->attn_scope.empty() ? nullptr : udata->attn_scope.data(),
++        /*.parent       =*/ udata->parent.empty() ? nullptr : udata->parent.data(),
+         /*.data         =*/ std::move(udata),
+     };
+ 
+@@ -1582,6 +1607,14 @@ bool llama_batch_ext::set_attn_scope(int32_t idx, int32_t scope) {
+     return true;
+ }
+ 
++bool llama_batch_ext::set_parent(int32_t idx, int32_t parent) {
++    if (idx < 0 || idx >= (int32_t) tokens.size() || parent < -1 || parent >= idx) {
++        return false;
++    }
++    tokens[idx].parent = parent;
++    return true;
++}
++
+ // llama_batch_ext C API
+ 
+ llama_batch_ext * llama_batch_ext_init(llama_context * ctx) {
+@@ -1724,6 +1757,10 @@ bool llama_batch_ext_set_attn_scope(llama_batch_ext * batch, int32_t idx, int32_
+     return batch->set_attn_scope(idx, scope);
+ }
+ 
++bool llama_batch_ext_set_parent(llama_batch_ext * batch, int32_t idx, int32_t parent) {
++    return batch->set_parent(idx, parent);
++}
++
+ // llama_batch_compat
+ 
+ void llama_batch_compat::init(llama_batch_ext & dst, const llama_batch & batch_inp, size_t n_embd_row) {
+diff --git a/src/llama-batch.h b/src/llama-batch.h
+index 0c7fcf672..d1cb749f6 100644
+--- a/src/llama-batch.h
++++ b/src/llama-batch.h
+@@ -70,6 +70,7 @@ struct llama_ubatch {
+     int32_t      *  span;       // [n_tokens], NULL if no entry has one, see llama_batch_ext_set_pool_span()
+     int32_t      *  span_type;  // [n_tokens], NULL if no entry has a span
+     int32_t      *  attn_scope; // [n_tokens], NULL if no entry has one, see llama_batch_ext_set_attn_scope()
++    int32_t      *  parent;     // [n_tokens], NULL if the tokens are not a tree, else the index of the parent in the ubatch, -1: the context
+ 
+     struct data_t {
+         const ggml_tensor * embd_tensor = nullptr;
+@@ -89,6 +90,7 @@ struct llama_ubatch {
+         std::vector<int32_t>        span;
+         std::vector<int32_t>        span_type;
+         std::vector<int32_t>        attn_scope;
++        std::vector<int32_t>        parent;
+ 
+         std::vector<llama_seq_id> seq_id_data;
+     };
+@@ -145,6 +147,7 @@ struct llama_batch_ext {
+         bool         output = false; // TODO: have dedicated output flags
+         int32_t      span = 0; // see llama_batch_ext_set_pool_span()
+         int32_t      attn_scope = 0; // see llama_batch_ext_set_attn_scope()
++        int32_t      parent = -2; // see llama_batch_ext_set_parent(), -2 if none
+         std::unordered_set<llama_seq_id> seq_ids;
+         std::array<llama_pos, GGML_MROPE_SECTIONS> pos = {0, 0, 0, 0};
+     };
+@@ -190,6 +193,7 @@ struct llama_batch_ext {
+     bool set_span(int32_t idx, int32_t span);
+     bool set_span_type(int32_t span, int32_t type);
+     bool set_attn_scope(int32_t idx, int32_t scope);
++    bool set_parent(int32_t idx, int32_t parent);
+ };
+ 
+ // a helper for sanitizing, fulfilling and splitting a batch
+@@ -283,6 +287,7 @@ private:
+     uint32_t                    n_spans = 0;
+     std::vector<int32_t>        span_type;  // empty if no entry has a span
+     std::vector<int32_t>        attn_scope; // empty if no entry has one
++    std::vector<int32_t>        parent;     // empty if the batch is not a token tree
+ 
+     using pos_set_t = std::set<llama_pos>;
+     using seq_cpl_t = std::vector<bool>;
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index d24aa1adb..0812f7f1e 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -5417,6 +5417,20 @@ bool llama_memory_seq_rm(
+     return mem->seq_rm(seq_id, p0, p1);
+ }
+ 
++bool llama_memory_seq_keep_path(llama_memory_t mem, llama_seq_id seq_id, const int32_t * idx, int32_t n) {
++    if (!mem || !idx || n < 1) {
++        return false;
++    }
++
++    return mem->seq_keep_path(seq_id, idx, n);
++}
++
++bool llama_supports_token_tree(const llama_context * ctx) {
++    const llama_memory_t mem = llama_get_memory(ctx);
++
++    return mem && ctx->get_cparams().n_seq_max == 1 && mem->supports_token_tree();
++}
++
+ void llama_memory_seq_cp(
+         llama_memory_t mem,
+           llama_seq_id seq_id_src,
+diff --git a/src/llama-ext.h b/src/llama-ext.h
+index 3df9d7411..575c1e4d2 100644
+--- a/src/llama-ext.h
++++ b/src/llama-ext.h
+@@ -220,6 +220,18 @@ LLAMA_API uint32_t llama_n_spans_max(const struct llama_context * ctx);
+ // 0 (default) is seen by all, scope k > 0 is hidden from other scopes in full attn layers
+ LLAMA_API bool llama_batch_ext_set_attn_scope(struct llama_batch_ext * batch, int32_t idx, int32_t scope);
+ 
++// Token trees, to verify several drafts at once: every entry of the batch is a node, idx sees the context and its ancestors only.
++// The entries are in depth-first order, entry 0 has the parent -1 (the context), all the entries are in one sequence.
++// The position of a node is the one of its parent + 1.
++// After the decode llama_memory_seq_keep_path() must be called with the nodes to keep: a path from the root.
++LLAMA_API bool llama_batch_ext_set_parent(struct llama_batch_ext * batch, int32_t idx, int32_t parent);
++
++// true if the context can decode token trees
++LLAMA_API bool llama_supports_token_tree(const struct llama_context * ctx);
++
++// keep only these entries of the last ubatch of the sequence, idx[0..n) are increasing indices of a path from the root
++LLAMA_API bool llama_memory_seq_keep_path(llama_memory_t mem, llama_seq_id seq_id, const int32_t * idx, int32_t n);
++
+ // Label of option i of a decision model ("<arch>.decision.labels"), nullptr past the last one
+ LLAMA_API const char * llama_model_decision_label(const struct llama_model * model, uint32_t i);
+ 
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 21967fd74..0194acb11 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -585,6 +585,10 @@ void llm_graph_input_rs::set_input(const llama_ubatch * ubatch) {
+     set_input_rep(mctx, ubatch);
+ }
+ 
++bool llm_graph_input_rs::need_rep_path(const llama_memory_recurrent_context * mctx, const llama_ubatch & ubatch) {
++    return ubatch.parent || (ubatch.n_seqs == 1 && !mctx->get_rs_rep_path(0).empty());
++}
++
+ void llm_graph_input_rs::set_input_rep(const llama_memory_recurrent_context * mctx, const llama_ubatch * ubatch) {
+     if (!has_rep) {
+         return;
+@@ -605,8 +609,90 @@ void llm_graph_input_rs::set_input_rep(const llama_memory_recurrent_context * mc
+         reps[s] = n_rep*n_rep_stride;
+ 
+         // the conv history is [window | pending]: the window after the kept tokens
++        const auto & path = mctx->get_rs_rep_path(s);
+         for (int64_t c = 0; c < n_conv; ++c) {
+-            cols[s*n_conv + c] = n_rep + c;
++            const int64_t k = n_rep + c - n_conv; // kept token
++            cols[s*n_conv + c] = k >= 0 && !path.empty() ? n_conv + path[k] : n_rep + c;
++        }
++    }
++
++    if (!rep_path) {
++        return;
++    }
++
++    GGML_ASSERT(n_seqs == 1 && n_rep_stride == 1);
++
++    const auto &  path  = mctx->get_rs_rep_path(0);
++    const int64_t n_rep = mctx->get_rs_rep(0);
++    for (int64_t k = 0; k < n_pend; ++k) {
++        reps[1 + k] = k < (int64_t) path.size() ? path[k] : k < n_rep ? k : 0;
++    }
++
++    const int32_t   n   = ubatch->n_tokens;
++    const int32_t * par = ubatch->parent;
++    int32_t *       ops = reps + 1 + n_pend;
++    std::fill(ops, ops + n, 0);
++    if (!par) {
++        return;
++    }
++
++    // the ops of ggml_gated_delta_net_set_tree: a node with several inner children is saved until the last one has run
++    std::vector<int32_t> n_left(n, 0), last_inner(n, -1), slot(n, -1);
++    std::vector<bool>    inner(n, false);
++    for (int32_t i = n - 1; i > 0; --i) {
++        inner[par[i]] = true;
++        ++n_left[par[i]];
++    }
++    int32_t slots[GGML_GDN_TREE_SLOTS];
++    std::fill(slots, slots + GGML_GDN_TREE_SLOTS, -1);
++    int32_t cur = -1; // the node whose state is the current one
++    for (int32_t i = 0; i < n; ++i) {
++        const int32_t p = par[i];
++        if (cur != p) {
++            GGML_ASSERT(p >= 0 && slot[p] >= 0 && "the nodes are not in depth-first order");
++            ops[i] |= slot[p] + 1;
++        }
++        if (p >= 0 && --n_left[p] == 0 && slot[p] >= 0) {
++            slots[slot[p]] = -1;
++            slot[p] = -1;
++        }
++        if (!inner[i]) {
++            ops[i] |= 1 << 16;
++            cur = p;
++            continue;
++        }
++        cur = i;
++        // the state is needed again if an inner child is not the last child
++        int32_t last = -1;
++        bool    save = false;
++        for (int32_t c = i + 1; c < n; ++c) {
++            if (par[c] == i) {
++                save = save || (last >= 0 && inner[last]);
++                last = c;
++            }
++        }
++        if (save) {
++            int32_t s = 0;
++            while (s < GGML_GDN_TREE_SLOTS && slots[s] >= 0) {
++                ++s;
++            }
++            GGML_ASSERT(s < GGML_GDN_TREE_SLOTS && "too many open branches, the largest subtree of a node must come last");
++            slots[s] = i;
++            slot[i]  = s;
++            ops[i] |= (s + 1) << 8;
++        }
++    }
++
++    // the taps of the conv: a node, its ancestors, then the window
++    if (tree_cols && tree_cols->buffer) {
++        GGML_ASSERT(ggml_backend_buffer_is_host(tree_cols->buffer));
++        int32_t * tc = (int32_t *) tree_cols->data;
++        for (int32_t i = 0; i < n; ++i) {
++            int32_t a = i;
++            for (int64_t j = n_conv; j >= 0; --j) {
++                tc[i*(n_conv + 1) + j] = n_conv + a;
++                a = a >= 0 ? par[a] : a - 1;
++            }
+         }
+     }
+ }
+@@ -626,6 +712,8 @@ bool llm_graph_input_rs::can_reuse(const llm_graph_params & params) {
+     res &= rs_z == mctx->get_rs_z();
+     res &= rs_in_place == mctx->get_rs_in_place();
+ 
++    res &= !has_rep || rep_path == need_rep_path(mctx, params.ubatch);
++
+     return res;
+ }
+ 
+@@ -4505,7 +4593,14 @@ static std::unique_ptr<llm_graph_input_rs> build_rs_inp_impl(
+         inp->rep_cols_r = win(n_conv_r);
+         inp->rep_cols_p = n_conv_p > 0 ? win(n_conv_p) : nullptr;
+ 
+-        inp->rep_n = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_seqs);
++        inp->rep_path = llm_graph_input_rs::need_rep_path(mctx_cur, ubatch);
++        if (ubatch.parent) {
++            inp->tree_cols = ggml_new_tensor_2d(ctx0, GGML_TYPE_I32, inp->n_conv + 1, ubatch.n_tokens);
++            ggml_set_input(inp->tree_cols);
++            ggml_set_name(inp->tree_cols, "rs_tree_cols");
++        }
++
++        inp->rep_n = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, inp->rep_path ? 1 + inp->n_pend + ubatch.n_tokens : n_seqs);
+         ggml_set_input(inp->rep_n);
+         ggml_set_name(inp->rep_n, "rs_rep_n");
+     }
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index dd7b20a34..221fcfe14 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -352,7 +352,11 @@ public:
+     int64_t       n_conv   = 0;       // conv window columns, the widest conv of the model
+     int64_t       n_pend   = 0;       // pending slots per seq
+     int64_t       n_rep_stride = 1;
+-    ggml_tensor * rep_n    = nullptr; // I32 [n_seqs], kept pending tokens
++    ggml_tensor * rep_n    = nullptr; // I32 [n_seqs], kept pending tokens; or the long form, see ggml_gated_delta_net_set_tree
++
++    // token trees: rep_n has the long form for a tree and for the replay of a path of a tree
++    bool          rep_path  = false;
++    ggml_tensor * tree_cols = nullptr; // I32 [n_conv + 1, n_tokens], see ggml_ssm_conv_tree
+     ggml_tensor * rep_cols = nullptr; // I32 [n_conv, n_seqs], conv history columns of the window after the kept tokens
+ 
+     // views of rep_cols for the delta-net conv and the PLE conv windows, computed once per graph and shared across layers
+@@ -361,6 +365,8 @@ public:
+ 
+     void set_input_rep(const llama_memory_recurrent_context * mctx, const llama_ubatch * ubatch);
+ 
++    static bool need_rep_path(const llama_memory_recurrent_context * mctx, const llama_ubatch & ubatch);
++
+     const llama_memory_recurrent_context * mctx;
+ 
+     // used in view offsets, need to match for valid graph reuse
+@@ -950,7 +956,8 @@ struct llm_graph_params {
+                 (ubatch.token && other.ubatch.token && ubatch.has_embd() && other.ubatch.has_embd())
+             ) &&
+             (!ubatch.embd_state == !other.ubatch.embd_state) &&
+-            (!ubatch.embd_row   == !other.ubatch.embd_row);
++            (!ubatch.embd_row   == !other.ubatch.embd_row) &&
++            (!ubatch.parent     == !other.ubatch.parent);
+ 
+         // when we split the batch using "equal_seqs" we have to verify that the participating sequences are the same
+         //   the reason is because the set of attention streams would be different for different sequences
+diff --git a/src/llama-kv-cache-dsv4.cpp b/src/llama-kv-cache-dsv4.cpp
+index 466afa65b..56424c73c 100644
+--- a/src/llama-kv-cache-dsv4.cpp
++++ b/src/llama-kv-cache-dsv4.cpp
+@@ -171,6 +171,7 @@ static llama_ubatch dsv4_build_raw_write_ubatch(const llama_ubatch & ubatch) {
+         /*.span         =*/ nullptr,
+         /*.span_type    =*/ nullptr,
+         /*.attn_scope   =*/ nullptr,
++        /*.parent       =*/ nullptr,
+         /*.data         =*/ data,
+     };
+ 
+diff --git a/src/llama-kv-cache-iswa.cpp b/src/llama-kv-cache-iswa.cpp
+index 8ce8e0165..2a92de940 100644
+--- a/src/llama-kv-cache-iswa.cpp
++++ b/src/llama-kv-cache-iswa.cpp
+@@ -119,6 +119,19 @@ bool llama_kv_cache_iswa::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1
+     return res;
+ }
+ 
++bool llama_kv_cache_iswa::supports_token_tree() const {
++    return kv_base->supports_token_tree() && kv_swa->supports_token_tree();
++}
++
++bool llama_kv_cache_iswa::seq_keep_path(llama_seq_id seq_id, const int32_t * idx, int32_t n) {
++    bool res = true;
++
++    res = res & kv_base->seq_keep_path(seq_id, idx, n);
++    res = res & kv_swa ->seq_keep_path(seq_id, idx, n);
++
++    return res;
++}
++
+ void llama_kv_cache_iswa::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) {
+     kv_base->seq_cp(seq_id_src, seq_id_dst, p0, p1);
+     kv_swa ->seq_cp(seq_id_src, seq_id_dst, p0, p1);
+diff --git a/src/llama-kv-cache-iswa.h b/src/llama-kv-cache-iswa.h
+index 65aba2af7..0e66ae565 100644
+--- a/src/llama-kv-cache-iswa.h
++++ b/src/llama-kv-cache-iswa.h
+@@ -68,6 +68,8 @@ public:
+     void clear(bool data) override;
+ 
+     bool seq_rm  (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1) override;
++    bool seq_keep_path(llama_seq_id seq_id, const int32_t * idx, int32_t n) override;
++    bool supports_token_tree() const override;
+     void seq_cp  (llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) override;
+     void seq_keep(llama_seq_id seq_id)                                                          override;
+     void seq_add (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1, llama_pos shift) override;
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index ecd14c68d..9924f4080 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -626,6 +626,37 @@ bool llama_kv_cache::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
+     return true;
+ }
+ 
++bool llama_kv_cache::supports_token_tree() const {
++    // a node never loses an ancestor of its own ubatch to the sliding window
++    return n_stream == 1 && !other && (n_swa == 0 || n_swa > LLAMA_MAX_TREE_NODES) && !hparams.use_alibi;
++}
++
++bool llama_kv_cache::seq_keep_path(llama_seq_id seq_id, const int32_t * idx, int32_t n) {
++    GGML_ASSERT(supports_token_tree() && seq_id >= 0 && (size_t) seq_id < seq_to_stream.size());
++
++    auto & cells = v_cells[seq_to_stream[seq_id]];
++    auto & head  = v_heads[seq_to_stream[seq_id]];
++
++    int32_t k = 0;
++    for (int32_t i = 0; i < (int32_t) last_cells.size(); ++i) {
++        if (k < n && idx[k] == i) {
++            ++k;
++            continue;
++        }
++
++        const uint32_t c = last_cells[i];
++        if (!cells.is_empty(c)) {
++            cells.rm(c);
++            head = std::min(head, c);
++        }
++    }
++    GGML_ASSERT(k == n && "the nodes to keep are not increasing indices of the last ubatch");
++
++    last_cells.clear();
++
++    return true;
++}
++
+ void llama_kv_cache::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) {
+     // TODO: refactor [TAG_KV_CACHE_SHARE_CELLS]
+     if (other) {
+@@ -1368,6 +1399,10 @@ void llama_kv_cache::apply_ubatch(const slot_info & sinfo, const llama_ubatch &
+         }
+     }
+ 
++    if (sinfo.n_stream() == 1) {
++        last_cells.assign(sinfo.idxs[0].begin(), sinfo.idxs[0].end());
++    }
++
+     // move the head at the end of the slot
+     for (uint32_t s = 0; s < sinfo.n_stream(); ++s) {
+         auto & head = v_heads[sinfo.strm[s]];
+@@ -3416,6 +3451,37 @@ void llama_kv_cache_context::set_input_v_idxs(ggml_tensor * dst, const llama_uba
+ 
+ void llama_kv_cache_context::set_input_attn_mask(const llm_attn_mask & attn_mask, const llama_ubatch * ubatch, bool causal_attn) const {
+     kv->set_input_attn_mask(attn_mask, ubatch, causal_attn);
++
++    // token tree: of the cells of this ubatch, a node sees itself and its ancestors
++    if (ubatch->parent && attn_mask.raw && attn_mask.raw->buffer) {
++        const auto & sinfo = sinfos[i_cur];
++
++        GGML_ASSERT(sinfo.n_stream() == 1 && sinfo.idxs[0].size() == ubatch->n_tokens);
++        GGML_ASSERT(!(attn_mask.rows && attn_mask.rows->buffer) && !attn_mask.block_uniform);
++
++        const auto fill = [&](auto * data, int64_t n_kv) {
++            using T = std::remove_reference_t<decltype(*data)>;
++
++            const T keep = llama_cast<T>(0.0f);
++            const T drop = llama_cast<T>(-INFINITY);
++
++            for (uint32_t i = 0; i < ubatch->n_tokens; ++i) {
++                T * row = data + i*n_kv;
++                for (const uint32_t c : sinfo.idxs[0]) {
++                    row[c] = drop;
++                }
++                for (int32_t a = i; a >= 0; a = ubatch->parent[a]) {
++                    row[sinfo.idxs[0][a]] = keep;
++                }
++            }
++        };
++
++        if (attn_mask.raw->type == GGML_TYPE_F16) {
++            fill((ggml_fp16_t *) attn_mask.raw->data, attn_mask.raw->ne[0]);
++        } else {
++            fill((float *) attn_mask.raw->data, attn_mask.raw->ne[0]);
++        }
++    }
+ }
+ 
+ void llama_kv_cache_context::set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch * ubatch) const {
+diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
+index 07cd83ea2..7cb03569a 100644
+--- a/src/llama-kv-cache.h
++++ b/src/llama-kv-cache.h
+@@ -149,6 +149,8 @@ public:
+     void clear(bool data) override;
+ 
+     bool seq_rm  (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1) override;
++    bool seq_keep_path(llama_seq_id seq_id, const int32_t * idx, int32_t n) override;
++    bool supports_token_tree() const override;
+     void seq_cp  (llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) override;
+     void seq_keep(llama_seq_id seq_id)                                                          override;
+     void seq_add (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1, llama_pos shift) override;
+@@ -359,6 +361,9 @@ private:
+     // note: this is not part of the KV state and it's only used to speed-up the find_slot() method
+     std::vector<uint32_t> v_heads;
+ 
++    // the cells of the last ubatch, in the order of its tokens (one stream only), see seq_keep_path()
++    std::vector<uint32_t> last_cells;
++
+     // TODO: temporary until we refactor to be able to share the same cells between 2 kv caches [TAG_KV_CACHE_SHARE_CELLS]
+     llama_kv_cache * other;
+ 
+diff --git a/src/llama-memory-hybrid.cpp b/src/llama-memory-hybrid.cpp
+index b594a2e50..8d243ceaa 100644
+--- a/src/llama-memory-hybrid.cpp
++++ b/src/llama-memory-hybrid.cpp
+@@ -158,6 +158,14 @@ bool llama_memory_hybrid::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1
+     return mem_attn->seq_rm(seq_id, p0, p1);
+ }
+ 
++bool llama_memory_hybrid::supports_token_tree() const {
++    return mem_recr->supports_token_tree() && mem_attn->supports_token_tree();
++}
++
++bool llama_memory_hybrid::seq_keep_path(llama_seq_id seq_id, const int32_t * idx, int32_t n) {
++    return mem_recr->seq_keep_path(seq_id, idx, n) && mem_attn->seq_keep_path(seq_id, idx, n);
++}
++
+ void llama_memory_hybrid::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) {
+     mem_attn->seq_cp(seq_id_src, seq_id_dst, p0, p1);
+     mem_recr->seq_cp(seq_id_src, seq_id_dst, p0, p1);
+diff --git a/src/llama-memory-hybrid.h b/src/llama-memory-hybrid.h
+index 305e25289..2cfbe447e 100644
+--- a/src/llama-memory-hybrid.h
++++ b/src/llama-memory-hybrid.h
+@@ -65,6 +65,8 @@ public:
+     void clear(bool data) override;
+ 
+     bool seq_rm  (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1) override;
++    bool seq_keep_path(llama_seq_id seq_id, const int32_t * idx, int32_t n) override;
++    bool supports_token_tree() const override;
+     void seq_cp  (llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) override;
+     void seq_keep(llama_seq_id seq_id)                                                          override;
+     void seq_add (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1, llama_pos shift) override;
+diff --git a/src/llama-memory-recurrent.cpp b/src/llama-memory-recurrent.cpp
+index cb00a9f8a..bd02132f8 100644
+--- a/src/llama-memory-recurrent.cpp
++++ b/src/llama-memory-recurrent.cpp
+@@ -190,6 +190,9 @@ void llama_memory_recurrent::clear(bool data) {
+         cells[i].rs_max = 0;
+         cells[i].rs_pend = 0;
+         cells[i].rs_rep = 0;
++        cells[i].rs_path.clear();
++        cells[i].rs_rep_path.clear();
++        cells[i].rs_tree_pos = -1;
+     }
+ 
+     head = 0;
+@@ -307,6 +310,28 @@ bool llama_memory_recurrent::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos
+     return true;
+ }
+ 
++bool llama_memory_recurrent::supports_token_tree() const {
++    // one state per gate, the only form of the tree in the gdn op, and no other conv history
++    return rs_replay && n_seq_max == 1 && hparams.ssm_householder_count == 0 && hparams.ple_conv_state() == 0;
++}
++
++bool llama_memory_recurrent::seq_keep_path(llama_seq_id seq_id, const int32_t * idx, int32_t n) {
++    GGML_ASSERT(supports_token_tree() && seq_id >= 0 && (uint32_t) seq_id < size && cells[seq_id].tail >= 0);
++
++    auto & cell = cells[cells[seq_id].tail];
++
++    GGML_ASSERT(cell.rs_tree_pos >= 0 && "the last ubatch is not a token tree");
++    GGML_ASSERT(n >= 1 && (uint32_t) n <= cell.rs_pend && idx[0] == 0);
++
++    cell.pos     = cell.rs_tree_pos + n - 1;
++    cell.rs_pend = n;
++    cell.rs_max  = 0;
++    cell.rs_path.assign(idx, idx + n);
++    cell.rs_tree_pos = -1;
++
++    return true;
++}
++
+ void llama_memory_recurrent::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) {
+     if (seq_id_src == seq_id_dst) {
+         return;
+@@ -663,6 +688,7 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
+                 empty_cell.pos = orig_cell.pos;
+                 empty_cell.src = orig_cell.src;
+                 empty_cell.rs_pend = orig_cell.rs_pend;
++                empty_cell.rs_path = orig_cell.rs_path;
+                 orig_cell.seq_id.erase(seq_id);
+                 empty_cell.seq_id.insert(seq_id); // will be overwritten
+                 GGML_ASSERT(!orig_cell.is_empty()); // has at least one remaining seq_id
+@@ -695,6 +721,7 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
+             std::swap(dst_cell.src, src_cell.src);
+             std::swap(dst_cell.rs_max, src_cell.rs_max);
+             std::swap(dst_cell.rs_pend, src_cell.rs_pend);
++            std::swap(dst_cell.rs_path, src_cell.rs_path);
+             std::swap(dst_cell.seq_id, src_cell.seq_id);
+             // the cell moved out only gets its final state copied, its rollback snapshots stay behind
+             if (!rs_replay) {
+@@ -716,11 +743,11 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
+     // update the pos of the used seqs
+     for (uint32_t s = 0; s < n_seqs; ++s) {
+         const uint32_t i = s*n_seq_tokens;
+-        const llama_pos last_pos = ubatch.pos[i + n_seq_tokens - 1];
++        const llama_pos last_pos = ubatch.parent ? *std::max_element(ubatch.pos, ubatch.pos + n_seq_tokens) : ubatch.pos[i + n_seq_tokens - 1];
+         const int32_t cell_id = s + min;
+         auto & cell = cells[cell_id];
+ 
+-        if (ubatch.n_pos == 1 && cell.pos >= 0 && last_pos != cell.pos + (llama_pos) n_seq_tokens) {
++        if (ubatch.n_pos == 1 && !ubatch.parent && cell.pos >= 0 && last_pos != cell.pos + (llama_pos) n_seq_tokens) {
+             // What should happen when the pos backtracks or skips a value?
+             // Clearing the state mid-batch would require special-casing which isn't done.
+             LLAMA_LOG_WARN("%s: non-consecutive token position %d after %d for sequence %d with %u new tokens\n",
+@@ -732,6 +759,19 @@ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
+             // replay what the last ubatch left pending, then keep this ubatch pending if it can be rolled back
+             cell.rs_rep  = cell.src >= 0 ? cell.rs_pend : 0;
+             cell.rs_pend = cell.rs_max > 0 ? n_seq_tokens : 0;
++            cell.rs_rep_path = std::move(cell.rs_path);
++            cell.rs_path.clear();
++            if (!cell.rs_rep_path.empty()) {
++                // a rollback after seq_keep_path() shortens the path
++                GGML_ASSERT(cell.rs_rep_path.size() >= cell.rs_rep);
++                cell.rs_rep_path.resize(cell.rs_rep);
++            }
++        }
++        cell.rs_tree_pos = -1;
++        if (ubatch.parent) {
++            GGML_ASSERT(rs_replay && cell.rs_pend == n_seq_tokens && "a token tree needs 2 <= n_tokens <= n_rs_seq + 1");
++            cell.rs_tree_pos = ubatch.pos[i];
++            cell.rs_max      = 0; // no rollback before seq_keep_path()
+         }
+         cell.seq_id.clear();
+         for (int32_t j = 0; j < ubatch.n_seq_id[i]; ++j) {
+@@ -984,6 +1024,10 @@ void llama_memory_recurrent::state_write_meta(llama_io_write_i & io, const std::
+ 
+             if (rs_replay) {
+                 io.write(&cell.rs_pend, sizeof(cell.rs_pend));
++
++                const uint32_t n_path = cell.rs_path.size();
++                io.write(&n_path, sizeof(n_path));
++                io.write(cell.rs_path.data(), n_path*sizeof(int32_t));
+             }
+         }
+     }
+@@ -1100,6 +1144,14 @@ void llama_memory_recurrent::state_write_data(llama_io_write_i & io, const std::
+     }
+ }
+ 
++static void read_rs_path(llama_io_read_i & io, std::vector<int32_t> & path) {
++    uint32_t n_path = 0;
++    io.read(&n_path, sizeof(n_path));
++    GGML_ASSERT(n_path <= 4096);
++    path.resize(n_path);
++    io.read(path.data(), n_path*sizeof(int32_t));
++}
++
+ bool llama_memory_recurrent::state_read_meta(llama_io_read_i & io, uint32_t cell_count, llama_seq_id dest_seq_id) {
+     if (dest_seq_id != -1) {
+         // single sequence
+@@ -1119,6 +1171,7 @@ bool llama_memory_recurrent::state_read_meta(llama_io_read_i & io, uint32_t cell
+         llama_ubatch ubatch = balloc.ubatch_reserve(cell_count, 1);
+ 
+         std::vector<uint32_t> rs_pend(cell_count, 0);
++        std::vector<std::vector<int32_t>> rs_path(cell_count);
+ 
+         for (uint32_t i = 0; i < cell_count; ++i) {
+             llama_pos pos;
+@@ -1134,6 +1187,7 @@ bool llama_memory_recurrent::state_read_meta(llama_io_read_i & io, uint32_t cell
+ 
+             if (rs_replay) {
+                 io.read(&rs_pend[i], sizeof(rs_pend[i]));
++                read_rs_path(io, rs_path[i]);
+             }
+ 
+             ubatch.pos[i] = pos;
+@@ -1156,6 +1210,7 @@ bool llama_memory_recurrent::state_read_meta(llama_io_read_i & io, uint32_t cell
+ 
+         for (uint32_t i = 0; i < cell_count; ++i) {
+             cells[head + i].rs_pend = rs_pend[i];
++            cells[head + i].rs_path = std::move(rs_path[i]);
+             cells[head + i].rs_max  = 0;
+         }
+     } else {
+@@ -1200,6 +1255,7 @@ bool llama_memory_recurrent::state_read_meta(llama_io_read_i & io, uint32_t cell
+ 
+             if (rs_replay) {
+                 io.read(&cell.rs_pend, sizeof(cell.rs_pend));
++                read_rs_path(io, cell.rs_path);
+             }
+         }
+ 
+@@ -1529,6 +1585,12 @@ uint32_t llama_memory_recurrent_context::get_rs_rep(int i) const {
+     return is_full ? 0 : mem->cells[i + mem->head].rs_rep;
+ }
+ 
++const std::vector<int32_t> & llama_memory_recurrent_context::get_rs_rep_path(int i) const {
++    static const std::vector<int32_t> none;
++
++    return is_full ? none : mem->cells[i + mem->head].rs_rep_path;
++}
++
+ int32_t llama_memory_recurrent_context::s_copy(int i) const {
+     const uint32_t cell_idx = i + mem->head;
+     const int32_t  src0     = mem->cells[cell_idx].src0;
+diff --git a/src/llama-memory-recurrent.h b/src/llama-memory-recurrent.h
+index f444b9b8e..5bc59a0c2 100644
+--- a/src/llama-memory-recurrent.h
++++ b/src/llama-memory-recurrent.h
+@@ -46,6 +46,8 @@ public:
+     void clear(bool data) override;
+ 
+     bool seq_rm  (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1) override;
++    bool seq_keep_path(llama_seq_id seq_id, const int32_t * idx, int32_t n) override;
++    bool supports_token_tree() const override;
+     void seq_cp  (llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) override;
+     void seq_keep(llama_seq_id seq_id)                                                          override;
+     void seq_add (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1, llama_pos shift) override;
+@@ -104,6 +106,13 @@ public:
+         uint32_t rs_pend = 0;
+         uint32_t rs_rep  = 0;
+ 
++        // token tree: the pending rows of these tokens, empty if they are the first ones
++        std::vector<int32_t> rs_path;
++        std::vector<int32_t> rs_rep_path;
++
++        // the last ubatch was a token tree whose path is not chosen yet: position of its root, else -1
++        llama_pos rs_tree_pos = -1;
++
+         std::set<llama_seq_id> seq_id;
+ 
+         bool has_seq_id(const llama_seq_id & id) const {
+@@ -206,6 +215,7 @@ public:
+     bool     get_rs_replay() const;
+     bool     get_rs_snapshots() const; // rollback keeps per-seq snapshots: the states are never in place
+     uint32_t get_rs_rep(int i) const; // pending tokens replayed by ubatch seq i
++    const std::vector<int32_t> & get_rs_rep_path(int i) const; // their pending rows, empty: the first ones
+ 
+ private:
+     const llama_memory_status status;
+diff --git a/src/llama-memory.h b/src/llama-memory.h
+index 5c886e96a..12d5137e4 100644
+--- a/src/llama-memory.h
++++ b/src/llama-memory.h
+@@ -140,6 +140,12 @@ struct llama_memory_i {
+     virtual void clear(bool data) = 0;
+ 
+     virtual bool seq_rm  (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1) = 0;
++    // see llama_memory_seq_keep_path()
++    virtual bool seq_keep_path(llama_seq_id /*seq_id*/, const int32_t * /*idx*/, int32_t /*n*/) { return false; }
++    virtual bool supports_token_tree() const { return false; }
++
++    static constexpr uint32_t LLAMA_MAX_TREE_NODES = 64;
++
+     virtual void seq_cp  (llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) = 0;
+     virtual void seq_keep(llama_seq_id seq_id) = 0;
+     virtual void seq_add (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1, llama_pos shift) = 0;
+diff --git a/src/models/delta-net-base.cpp b/src/models/delta-net-base.cpp
+index e022f786e..b59165de8 100644
+--- a/src/models/delta-net-base.cpp
++++ b/src/models/delta-net-base.cpp
+@@ -271,6 +271,9 @@ ggml_tensor * llm_build_delta_net_base::build_recurrent_attn_replay(
+ 
+     // the gdn op replays the kept pending tokens, then runs the new tokens
+     ggml_tensor * result = ggml_gated_delta_net_ext(ctx0, q, k, v, g, b, s, pk, pv, pgb, inp->rep_n, keep);
++    if (ubatch.parent) {
++        ggml_gated_delta_net_set_tree(result);
++    }
+ 
+     ggml_tensor * output = ggml_view_4d(ctx0, result, S_v, H_v, n_tokens, n_seqs,
+             ggml_row_size(result->type, S_v),
+diff --git a/src/models/qwen35.cpp b/src/models/qwen35.cpp
+index 30d246606..66cd69a0a 100644
+--- a/src/models/qwen35.cpp
++++ b/src/models/qwen35.cpp
+@@ -457,7 +457,7 @@ ggml_tensor * llama_model_qwen35::graph::build_layer_attn_linear(
+     state = ggml_reshape_4d(ctx0, state, head_v_dim, head_v_dim, num_v_heads, n_seqs);
+     cb(state, "state_predelta", il);
+ 
+-    ggml_tensor * conv_output_proper = ggml_ssm_conv(ctx0, conv_input, conv_kernel);
++    ggml_tensor * conv_output_proper = inp->tree_cols ? ggml_ssm_conv_tree(ctx0, conv_input, conv_kernel, inp->tree_cols) : ggml_ssm_conv(ctx0, conv_input, conv_kernel);
+     cb(conv_output_proper, "conv_output_raw", il);
+ 
+     ggml_tensor * conv_output_silu = ggml_silu(ctx0, conv_output_proper);
+diff --git a/src/models/qwen35moe.cpp b/src/models/qwen35moe.cpp
+index 2a20b5646..5b6cfbcca 100644
+--- a/src/models/qwen35moe.cpp
++++ b/src/models/qwen35moe.cpp
+@@ -465,7 +465,7 @@ ggml_tensor * llama_model_qwen35moe::graph::build_layer_attn_linear(
+     state = ggml_reshape_4d(ctx0, state, head_v_dim, head_v_dim, num_v_heads, n_seqs);
+     cb(state, "state_predelta", il);
+ 
+-    ggml_tensor * conv_output_proper = ggml_ssm_conv(ctx0, conv_input, conv_kernel);
++    ggml_tensor * conv_output_proper = inp->tree_cols ? ggml_ssm_conv_tree(ctx0, conv_input, conv_kernel, inp->tree_cols) : ggml_ssm_conv(ctx0, conv_input, conv_kernel);
+     cb(conv_output_proper, "conv_output_raw", il);
+ 
+     ggml_tensor * conv_output_silu = ggml_silu(ctx0, conv_output_proper);
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 3c241ebde..7cfeb9e11 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -62,7 +62,7 @@ static common_speculative_output_limits server_output_limits(const common_params
+     }
+ 
+     auto result = common_speculative_get_output_limits(
+-            params.n_batch, params.n_parallel, common_speculative_n_max(&params.speculative));
++            params.n_batch, params.n_parallel, std::max(common_speculative_n_max(&params.speculative), params.speculative.draft.n_tree));
+ 
+     result.total   = std::max<int32_t>(1, result.total);
+     result.per_seq = std::max<int32_t>(1, result.per_seq);
+@@ -200,6 +200,7 @@ struct server_batch {
+         int32_t span = 0;
+         int32_t span_type = 0;
+         int32_t attn_scope = 0;
++        int32_t parent = -2; // token tree: index of the parent, see llama_batch_ext_set_parent()
+         int32_t i_embd = -1;
+         const server_media * media = nullptr;
+     };
+@@ -330,6 +331,7 @@ struct server_batch {
+             view.tokens.back().span       = t.span;
+             view.tokens.back().span_type  = t.span_type;
+             view.tokens.back().attn_scope = t.attn_scope;
++            view.tokens.back().parent     = t.parent >= 0 ? t.parent - off : t.parent;
+         }
+     }
+ };
+@@ -372,6 +374,9 @@ struct server_slot {
+ 
+     llama_tokens spec_draft;
+ 
++    // the parents of the tokens in spec_draft if it is a tree, see common_speculative_draft_params
++    std::vector<int32_t> spec_parent;
++
+     // draft candidates per token in spec_draft; only draft-simple and draft-mtp fill it
+     std::vector<std::vector<llama_token_data>> spec_draft_q;
+     llama_tokens spec_prompt;
+@@ -773,9 +778,21 @@ struct server_slot {
+ 
+             auto pos0 = prompt.tokens.pos_next();
+ 
+-            add_ok &= batch.add(id, sampled, pos0++, true, false);
+-            for (auto token : spec_draft) {
+-                add_ok &= batch.add(this->id, token, pos0++, true, false);
++            if (!spec_parent.empty()) {
++                // the nodes of a tree, the position of a node is its depth
++                GGML_ASSERT(spec_parent.size() == spec_draft.size() && batch.size() == 0);
++
++                add_ok &= batch.add(id, sampled, pos0, true, false);
++                batch.tokens.back().parent = -1;
++                for (size_t i = 0; i < spec_draft.size(); i++) {
++                    add_ok &= batch.add(this->id, spec_draft[i], batch.tokens[spec_parent[i]].pos[0] + 1, true, false);
++                    batch.tokens.back().parent = spec_parent[i];
++                }
++            } else {
++                add_ok &= batch.add(id, sampled, pos0++, true, false);
++                for (auto token : spec_draft) {
++                    add_ok &= batch.add(this->id, token, pos0++, true, false);
++                }
+             }
+         }
+ 
+@@ -1199,6 +1216,9 @@ private:
+ 
+     common_speculative_ptr spec;
+ 
++    // --spec-draft-tree: the drafts are trees that are verified in one batch
++    bool use_spec_tree = false;
++
+     bool add_bos_token = true;
+ 
+     int32_t n_ctx; // total context for all clients / slots
+@@ -1643,6 +1663,18 @@ private:
+             ctx_dft_seq_rm_type = common_context_can_seq_rm(ctx_dft);
+         }
+ 
++        use_spec_tree = false;
++        if (spec && params_base.speculative.draft.n_tree > 0) {
++            use_spec_tree = params_base.n_parallel == 1 && ctx_dft &&
++                !params_base.speculative.draft.probabilistic && !params_base.speculative.has_synth() &&
++                llama_supports_token_tree(ctx_tgt) && llama_supports_token_tree(ctx_dft);
++            if (use_spec_tree) {
++                SRV_INF("drafting trees of %d tokens\n", params_base.speculative.draft.n_tree);
++            } else {
++                SRV_WRN("%s", "--spec-draft-tree needs --parallel 1, --spec-draft-sampling greedy and models that support it, drafting chains\n");
++            }
++        }
++
+         if (spec) {
+             SRV_TRC("%s", "speculative decoding context initialized\n");
+         } else {
+@@ -4249,14 +4281,19 @@ private:
+ 
+                         const bool spec_reject = slot.use_spec_rejection();
+ 
++                        // a tree can have more nodes than there are tokens left to generate, only its depth counts
++                        slot.spec_parent.clear();
++
+                         common_speculative_get_draft_params(spec.get(), slot.id) = {
+                             /* .drafting = */ true,
+-                            /* .n_max    = */ n_draft_max,
++                            /* .n_max    = */ use_spec_tree ? slot.n_ctx - slot.prompt.n_tokens() - 2 : n_draft_max,
+                             /* .pos0     = */ slot.prompt.tokens.pos_next(),
+                             /* .id_last  = */ slot.sampled,
+                             /* .prompt   = */ &slot.spec_prompt,
+                             /* .result   = */ &slot.spec_draft,
+                             /* .result_q = */ spec_reject ? &slot.spec_draft_q : nullptr,
++                            /* .result_parent = */ use_spec_tree ? &slot.spec_parent : nullptr,
++                            /* .n_depth  = */ use_spec_tree ? n_draft_max : -1,
+                             /* .temp     = */ slot.task->params.sampling.temp,
+                             /* .seed     = */ slot.task->params.sampling.seed,
+                         };
+@@ -5406,7 +5443,21 @@ private:
+                 const bool use_rejection = slot.use_spec_rejection() && !slot.spec_draft_q.empty();
+ 
+                 std::vector<llama_token> accepted;
+-                if (!synth_probs.empty()) {
++                const bool is_tree = !slot.spec_parent.empty();
++                if (is_tree) {
++                    std::vector<int32_t> path;
++                    accepted = common_sampler_sample_and_accept_tree(slot.smpl.get(), slot.ctx_tgt, spec_i_batch, slot.spec_draft, slot.spec_parent, path);
++
++                    // drop the other branches
++                    slot.mem.seq_keep_path(slot.id, path);
++
++                    std::vector<int32_t> path_i_batch;
++                    for (const int32_t i : path) {
++                        path_i_batch.push_back(spec_i_batch[i]);
++                    }
++                    spec_i_batch = std::move(path_i_batch);
++                    slot.spec_parent.clear();
++                } else if (!synth_probs.empty()) {
+                     // synthetic acceptance replaces verification entirely, so it comes first
+                     accepted = server_sample_and_accept_synth(
+                             slot.smpl.get(), slot.ctx_tgt, spec_i_batch, slot.spec_draft,
+@@ -5421,7 +5472,7 @@ private:
+ 
+                 GGML_ASSERT(accepted.size() >= 1);
+ 
+-                const uint32_t n_rollback = slot.spec_draft.size() + 1 - accepted.size();
++                const uint32_t n_rollback = is_tree ? 0 : slot.spec_draft.size() + 1 - accepted.size();
+ 
+                 // check for partial draft acceptance
+                 if (n_rollback > 0) {
